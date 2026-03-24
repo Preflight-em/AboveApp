@@ -1,0 +1,12 @@
+node_modules
+
+# Environment files — never commit credentials
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+.env
+
+# .env.example IS committed — it documents the required shape
+NEXT_PUBLIC_SUPABASE_URL=https://fgcpnljmyjdrjbosxszm.supabase.co
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY=sb_publishable_Vy3lB51PvoX1RuC3NbLrGA_qpk990MD

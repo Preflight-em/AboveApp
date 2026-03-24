@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npx tsc:*)",
+      "Bash(node -e \"const f = require\\(''''@expo-google-fonts/dm-sans''''\\); console.log\\(Object.keys\\(f\\).join\\(''''\\\\n''''\\)\\)\")",
+      "Bash(find /Users/orenbont/Preflight-hq/src -type f \\\\\\(-name *.tsx -o -name *.ts \\\\\\))",
+      "Bash(ls \"/Users/orenbont/Preflight-hq/app/\\(tabs\\)/\")",
+      "Bash(wc -l \"/Users/orenbont/Preflight-hq/app/\\(tabs\\)/check.tsx\")",
+      "Bash(npx expo:*)",
+      "Bash(npm install:*)",
+      "Bash(curl -s -o /dev/null -w \"%{http_code}\" \"https://fgcpnljmyjdrjbosxszm.supabase.co/rest/v1/\" -H \"apikey: sb_publishable_Vy3lB51PvoX1RuC3NbLrGA_qpk990MD\" -H \"Authorization: Bearer sb_publishable_Vy3lB51PvoX1RuC3NbLrGA_qpk990MD\")",
+      "Bash(curl -s \"https://fgcpnljmyjdrjbosxszm.supabase.co/rest/v1/\" -H \"apikey: sb_publishable_Vy3lB51PvoX1RuC3NbLrGA_qpk990MD\" -H \"Authorization: Bearer sb_publishable_Vy3lB51PvoX1RuC3NbLrGA_qpk990MD\")",
+      "Bash(find /Users/orenbont/Preflight-hq -name *.ts -path */functions/*)",
+      "Bash(npx supabase:*)"
+    ],
+    "additionalDirectories": [
+      "/Users/orenbont/Preflight-hq/app/flight"
+    ]
+  }
+}
