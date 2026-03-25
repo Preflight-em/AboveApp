@@ -9,7 +9,7 @@
  * setPolygon, and clearPolygon which are entirely removed.
  */
 import { create } from 'zustand';
-import type { Coordinate, FlightAnalysisResult } from '@/types/flight';
+import type { Coordinate, FlightCheckResult } from '@/types/flight';
 
 const DEFAULT_RADIUS = 50;
 
@@ -21,7 +21,7 @@ interface FlightState {
   selectedHour: number | null;
 
   // ── Analysis result ───────────────────────────────────────────────────────
-  currentAnalysis: FlightAnalysisResult | null;
+  currentAnalysis: FlightCheckResult | null;
 
   // ── Planning actions ──────────────────────────────────────────────────────
   setCenter: (center: Coordinate | null) => void;
@@ -32,7 +32,7 @@ interface FlightState {
   setHour: (hour: number) => void;
 
   // ── Analysis actions ──────────────────────────────────────────────────────
-  setCurrentAnalysis: (analysis: FlightAnalysisResult | null) => void;
+  setCurrentAnalysis: (analysis: FlightCheckResult | null) => void;
   clearAnalysis: () => void;
 }
 

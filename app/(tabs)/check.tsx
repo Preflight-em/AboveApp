@@ -27,7 +27,6 @@ import { LoadingScreen } from '@/components/ui/LoadingScreen';
 import { ErrorScreen } from '@/components/ui/ErrorScreen';
 import { ZoneBadge, type ZoneType } from '@/components/ui/ZoneBadge';
 import { HamburgerMenu } from '@/components/ui/HamburgerMenu';
-import { NOTAMSearchModal } from '@/components/ui/NOTAMSearchModal';
 
 const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
 
@@ -70,7 +69,6 @@ export default function CheckScreen() {
   const [selectedCoord, setSelectedCoord] = useState<{ latitude: number; longitude: number } | null>(null);
   const [tappedAddress, setTappedAddress] = useState<string | null>(null);
   const [notamsExpanded, setNotamsExpanded] = useState(false);
-  const [showNOTAM, setShowNOTAM]         = useState(false);
   const [checkError, setCheckError]       = useState<string | null>(null);
   const panelAnim = useRef(new Animated.Value(0)).current;
 
@@ -158,14 +156,8 @@ export default function CheckScreen() {
           <Text style={styles.topSubtitle}>Tap anywhere to check airspace</Text>
         </View>
         {checking && <ActivityIndicator size="small" color={colors.skyBlue} />}
-        <TouchableOpacity style={styles.notamBtn} onPress={() => setShowNOTAM(true)}>
-          <Feather name="bell" size={16} color={colors.skyBlue} />
-          <Text style={styles.notamBtnText}>NOTAM</Text>
-        </TouchableOpacity>
-        <HamburgerMenu onNOTAMPress={() => setShowNOTAM(true)} />
+        <HamburgerMenu />
       </View>
-
-      <NOTAMSearchModal visible={showNOTAM} onClose={() => setShowNOTAM(false)} />
 
       {/* Result panel */}
       {(checking || result || checkError) && (
@@ -341,8 +333,6 @@ const styles = StyleSheet.create({
   topBar:         { position: 'absolute', left: 16, right: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.97)', paddingHorizontal: 18, paddingVertical: 14, borderRadius: 18, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.1, shadowRadius: 12, elevation: 4, borderWidth: 1, borderColor: colors.border },
   topTitle:       { fontFamily: 'DMSans_700Bold', fontSize: 17, color: colors.graphite },
   topSubtitle:    { fontFamily: 'DMSans_400Regular', fontSize: 12, color: colors.graphiteLight, marginTop: 2 },
-  notamBtn:       { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#EFF6FF', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 10, borderWidth: 1, borderColor: '#BAE6FD', marginRight: 8 },
-  notamBtnText:   { fontFamily: 'DMSans_700Bold', fontSize: 12, color: colors.skyBlue },
   panel:          { position: 'absolute', left: 16, right: 16, backgroundColor: colors.surface, borderRadius: 24, padding: 20, shadowColor: '#000', shadowOffset: { width: 0, height: -4 }, shadowOpacity: 0.12, shadowRadius: 20, elevation: 12, borderWidth: 1, borderColor: colors.border },
   panelHeader:    { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
   closeBtn:       { padding: 4 },

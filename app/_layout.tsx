@@ -84,6 +84,7 @@ export default function RootLayout() {
       <Stack.Screen name="flight/analysis" options={{ animation: 'fade' }} />
       <Stack.Screen name="flight/summary" options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="flight/[id]"    options={{ animation: 'slide_from_right' }} />
+      <Stack.Screen name="notam/index"   options={{ animation: 'slide_from_bottom' }} />
     </Stack>
   );
 }

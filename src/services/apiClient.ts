@@ -47,8 +47,8 @@ function getConfig(): { baseUrl: string; anonKey: string } | null {
   if (!baseUrl || !anonKey) {
     if (__DEV__) {
       console.warn(
-        '[ApiClient] ❌ Config missing — ALL API calls will return {data:null, status:0}.\n' +
-        '  Set EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_ANON_KEY in your .env.local file.\n' +
+        '[ApiClient] ❌ Config missing — EXPO_PUBLIC_SUPABASE_URL or EXPO_PUBLIC_SUPABASE_ANON_KEY is not set.\n' +
+        '  Set both in your .env.local file.\n' +
         '  Then STOP the Metro bundler, run `npx expo start --clear`, and re-install the build.',
       );
     }
@@ -68,9 +68,11 @@ async function _request<T>(
   const config = getConfig();
 
   if (!config) {
-    // Not configured yet — return a safe empty result so the app compiles and
-    // renders without crashing. Components guard against null/empty data.
-    return { data: null, error: null, status: 0 };
+    return {
+      data: null,
+      error: new ApiError(0, 'API not configured — EXPO_PUBLIC_SUPABASE_URL or EXPO_PUBLIC_SUPABASE_ANON_KEY is missing'),
+      status: 0,
+    };
   }
 
   const url = `${config.baseUrl}${path.startsWith('/') ? path : `/${path}`}`;

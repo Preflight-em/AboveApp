@@ -11,7 +11,9 @@
       "Bash(curl -s -o /dev/null -w \"%{http_code}\" \"https://fgcpnljmyjdrjbosxszm.supabase.co/rest/v1/\" -H \"apikey: sb_publishable_Vy3lB51PvoX1RuC3NbLrGA_qpk990MD\" -H \"Authorization: Bearer sb_publishable_Vy3lB51PvoX1RuC3NbLrGA_qpk990MD\")",
       "Bash(curl -s \"https://fgcpnljmyjdrjbosxszm.supabase.co/rest/v1/\" -H \"apikey: sb_publishable_Vy3lB51PvoX1RuC3NbLrGA_qpk990MD\" -H \"Authorization: Bearer sb_publishable_Vy3lB51PvoX1RuC3NbLrGA_qpk990MD\")",
       "Bash(find /Users/orenbont/Preflight-hq -name *.ts -path */functions/*)",
-      "Bash(npx supabase:*)"
+      "Bash(npx supabase:*)",
+      "Bash(wc -l /Users/orenbont/Preflight-hq/src/**/*.ts /Users/orenbont/Preflight-hq/src/**/*.tsx /Users/orenbont/Preflight-hq/app/**/*.tsx)",
+      "Bash(grep -n \"return null\\\\|return {}\\\\|return \\\\[\\\\]\" /Users/orenbont/Preflight-hq/src/**/*.tsx /Users/orenbont/Preflight-hq/app/**/*.tsx)"
     ],
     "additionalDirectories": [
       "/Users/orenbont/Preflight-hq/app/flight"

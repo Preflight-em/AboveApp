@@ -6,7 +6,8 @@ import api from '@/services/api';
 import { strings } from '@/constants/strings';
 
 export function RecentFlightsCard() {
-  const [flights, setFlights] = useState<any[]>([]);
+  const [flights,   setFlights]   = useState<any[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const router = useRouter();
 
   useEffect(() => { load(); }, []);
@@ -14,8 +15,14 @@ export function RecentFlightsCard() {
   const load = async () => {
     try {
       const res = await api.get('/flights/recent?limit=3');
-      setFlights((Array.isArray(res) ? res : (res.data ?? [])) as any[]);
-    } catch (e) { console.warn('RecentFlights:', e); }
+      if (res.error) {
+        setLoadError(res.error.message);
+        return;
+      }
+      setFlights(Array.isArray(res.data) ? res.data : []);
+    } catch (e: any) {
+      setLoadError(e?.message ?? 'שגיאה בטעינת הטיסות');
+    }
   };
 
   return (
@@ -27,7 +34,9 @@ export function RecentFlightsCard() {
         <Text style={s.title}>{strings.home.recentFlights}</Text>
         <Ionicons name="time-outline" size={18} color="#94A3B8" />
       </View>
-      {flights.length === 0 ? (
+      {loadError ? (
+        <Text style={s.error}>לא ניתן לטעון טיסות אחרונות</Text>
+      ) : flights.length === 0 ? (
         <Text style={s.empty}>{strings.home.noFlights}</Text>
       ) : flights.map((f, i) => (
         <TouchableOpacity key={i} style={s.row}
@@ -50,6 +59,7 @@ const s = StyleSheet.create({
   title: { fontFamily: 'DMSans_700Bold', fontSize: 15, color: '#1E293B' },
   seeAll: { fontFamily: 'DMSans_500Medium', fontSize: 13, color: '#0EA5E9' },
   empty: { fontFamily: 'DMSans_400Regular', fontSize: 13, color: '#94A3B8', textAlign: 'center', paddingVertical: 12 },
+  error: { fontFamily: 'DMSans_400Regular', fontSize: 13, color: '#EF4444', textAlign: 'center', paddingVertical: 12 },
   row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, gap: 10, borderBottomWidth: 1, borderBottomColor: '#F8FAFC' },
   name: { fontFamily: 'DMSans_700Bold', fontSize: 14, color: '#1E293B', textAlign: 'right' },
   meta: { fontFamily: 'DMSans_400Regular', fontSize: 12, color: '#94A3B8', textAlign: 'right' },

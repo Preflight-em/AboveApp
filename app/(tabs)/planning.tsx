@@ -25,7 +25,6 @@ import { router, useLocalSearchParams } from 'expo-router';
 import colors from '@/constants/colors';
 import FlightAreaMap, { type FlightAreaMapHandle, type Coordinate } from '@/components/map/FlightAreaMap';
 import { FlightDatePicker } from '@/components/ui/FlightDatePicker';
-import { PermittedZonesOverlay } from '@/components/map/PermittedZonesOverlay';
 import { useFlightStore } from '@/stores/flightStore';
 import { PlaceSearchBar } from '@/components/map/PlaceSearchBar';
 
@@ -282,7 +281,6 @@ export default function PlanningScreen() {
         radius={radius}
         pendingCenter={pendingCenter}
       >
-        <PermittedZonesOverlay visible={false} />
       </FlightAreaMap>
 
       {/* Empty-state map hint */}

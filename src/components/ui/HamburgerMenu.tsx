@@ -12,12 +12,11 @@ const ITEMS = [
   { icon: 'map-outline',                label: strings.tabs.planning, route: '/(tabs)/planning' },
   { icon: 'document-text-outline',      label: strings.tabs.log,      route: '/(tabs)/log' },
   { icon: 'person-outline',             label: strings.tabs.profile,  route: '/(tabs)/profile' },
-  { icon: 'notifications-outline',      label: 'חיפוש NOTAM',         route: null, action: 'notam' },
 ];
 
 interface Props { onNOTAMPress?: () => void; }
 
-export function HamburgerMenu({ onNOTAMPress }: Props) {
+export function HamburgerMenu({ onNOTAMPress: _onNOTAMPress }: Props) {
   const [open, setOpen] = useState(false);
   const slide = useRef(new Animated.Value(-280)).current;
   const fade  = useRef(new Animated.Value(0)).current;
@@ -40,8 +39,7 @@ export function HamburgerMenu({ onNOTAMPress }: Props) {
 
   const handleItem = (item: typeof ITEMS[0]) => {
     closeMenu(() => {
-      if (item.action === 'notam') onNOTAMPress?.();
-      else if (item.route) router.push(item.route as any);
+      if (item.route) router.push(item.route as any);
     });
   };
 

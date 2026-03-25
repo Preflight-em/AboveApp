@@ -15,8 +15,8 @@ const ZONE_CONFIG: Record<
   { label: string; sublabel: string; bg: string; border: string; text: string; icon: string; dot: string }
 > = {
   OPEN: {
-    label: 'מותר להטיס',
-    sublabel: 'אזור פתוח – כללי CAAI רגילים',
+    label: 'מרחב אווירי פתוח',
+    sublabel: 'אזור פתוח – ללא מגבלות ייחודיות',
     bg: '#F0FDF4',
     border: '#86EFAC',
     text: '#166534',

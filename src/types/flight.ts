@@ -1,13 +1,56 @@
 /**
  * Shared flight domain types.
  *
- * FlightAnalysisResult is the output of the safety-check pipeline and is
- * consumed by multiple screens (analysis → summary → history).
+ * FlightCheckResult is the current output of the analysis pipeline and is
+ * consumed by summary.tsx and stored in the flight store.
+ *
+ * FlightAnalysisResult is retained for backward compatibility with history
+ * data that was persisted under the old shape.
  */
+
+import type { FlightRiskResult } from './risk';
 
 export interface Coordinate {
   latitude: number;
   longitude: number;
+}
+
+/**
+ * Airspace classification derived from real API data.
+ * Matches the AirspaceCategory computed in analysis.tsx.
+ * null means the airspace API did not return usable data.
+ */
+export type AirspaceCategory = 'PROHIBITED' | 'DANGEROUS' | 'RESTRICTED' | 'OPEN';
+
+/**
+ * Combined result produced by analysis.tsx.
+ * `risk` carries the FlightRiskResult (discriminated union).
+ * Weather and flight params are kept alongside it for display purposes.
+ */
+export interface FlightCheckResult {
+  risk: FlightRiskResult;
+  /** Actual airspace classification from the API. null when data was unavailable.
+   *  Drives the ZoneBadge in summary.tsx — never derived from risk level. */
+  airspaceCategory: AirspaceCategory | null;
+  weather: {
+    windSpeed: number;
+    windDirection?: number | null;
+    visibility: number;
+    temperature: number;
+    condition: string;
+    humidity?: number;
+    locationName?: string;
+    /** False when the weather API failed and values are defaults, not real data. */
+    weatherAvailable?: boolean;
+  };
+  flightParams: {
+    recommendedAltitude: number;
+    estimatedFlightTime: number;
+    areaSize?: number;
+    batteriesRequired?: number;
+  };
+  center: Coordinate;
+  radius: number;
 }
 
 export interface FlightAnalysisResult {

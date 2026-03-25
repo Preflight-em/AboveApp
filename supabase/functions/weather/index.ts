@@ -64,13 +64,18 @@ Deno.serve(async (req: Request) => {
       let idx = (data.hourly?.time as string[] | undefined)?.indexOf(targetTime) ?? -1;
       if (idx < 0) idx = Math.min(hour, (data.hourly?.time?.length ?? 1) - 1);
 
+      const fWind  = data.hourly.wind_speed_10m?.[idx];
+      const fVis   = data.hourly.visibility?.[idx];
+      const fTemp  = data.hourly.temperature_2m?.[idx];
+      const fCode  = data.hourly.weather_code?.[idx];
+      const fHumid = data.hourly.relative_humidity_2m?.[idx];
       return json({
-        windSpeed:     Math.round(data.hourly.wind_speed_10m?.[idx]         ?? 0),
-        windDirection: data.hourly.wind_direction_10m?.[idx]                ?? null,
-        visibility:    Math.round(data.hourly.visibility?.[idx]             ?? 10_000),
-        temperature:   Math.round(data.hourly.temperature_2m?.[idx]         ?? 20),
-        condition:     wmoCondition(data.hourly.weather_code?.[idx]         ?? 0),
-        humidity:      Math.round(data.hourly.relative_humidity_2m?.[idx]   ?? 50),
+        windSpeed:     fWind  != null ? Math.round(fWind)  : 0,
+        windDirection: data.hourly.wind_direction_10m?.[idx] ?? null,
+        visibility:    fVis   != null ? Math.round(fVis)   : null,
+        temperature:   fTemp  != null ? Math.round(fTemp)  : null,
+        condition:     fCode  != null ? wmoCondition(fCode) : null,
+        humidity:      fHumid != null ? Math.round(fHumid) : null,
         locationName:  "",
       });
     }
@@ -87,12 +92,12 @@ Deno.serve(async (req: Request) => {
     const c    = data.current;
 
     return json({
-      windSpeed:     Math.round(c.wind_speed_10m             ?? 0),
-      windDirection: c.wind_direction_10m                    ?? null,
-      visibility:    Math.round(c.visibility                 ?? 10_000),
-      temperature:   Math.round(c.temperature_2m             ?? 20),
-      condition:     wmoCondition(c.weather_code             ?? 0),
-      humidity:      Math.round(c.relative_humidity_2m       ?? 50),
+      windSpeed:     c.wind_speed_10m        != null ? Math.round(c.wind_speed_10m)        : 0,
+      windDirection: c.wind_direction_10m    ?? null,
+      visibility:    c.visibility            != null ? Math.round(c.visibility)            : null,
+      temperature:   c.temperature_2m        != null ? Math.round(c.temperature_2m)        : null,
+      condition:     c.weather_code          != null ? wmoCondition(c.weather_code)        : null,
+      humidity:      c.relative_humidity_2m  != null ? Math.round(c.relative_humidity_2m)  : null,
       locationName:  "",
     });
   } catch (err) {
