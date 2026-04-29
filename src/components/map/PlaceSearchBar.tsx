@@ -265,7 +265,7 @@ const styles = StyleSheet.create({
   },
 
   inputRow: {
-    flexDirection: 'row',
+    flexDirection: 'row-reverse',
     alignItems: 'center',
     paddingHorizontal: 14,
     paddingVertical: 12,
@@ -290,7 +290,7 @@ const styles = StyleSheet.create({
   separator: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border },
 
   row: {
-    flexDirection: 'row',
+    flexDirection: 'row-reverse',
     alignItems: 'center',
     paddingHorizontal: 14,
     paddingVertical: 11,
@@ -299,7 +299,7 @@ const styles = StyleSheet.create({
   rowPressed: {
     backgroundColor: colors.surfaceElevated,
   },
-  rowIcon: { marginRight: 10, flexShrink: 0, alignSelf: 'flex-start', marginTop: 2 },
+  rowIcon: { marginLeft: 10, flexShrink: 0, alignSelf: 'flex-start', marginTop: 2 },
   rowLabels: { flex: 1 },
   rowPrimary: {
     fontFamily: 'DMSans_500Medium',

@@ -13,13 +13,14 @@
  * (RecentFlightsCard.tsx) so both screens work without frontend changes.
  */
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { CORS, json, subPath } from "../_shared/cors.ts";
+
+import { createClient } from "@supabase/supabase-js";
+import { CORS, json, subPath } from "../_shared/cors";
 
 function getAdmin() {
   return createClient(
-    Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    process.env.SUPABASE_URL,
+    process.env.SUPABASE_SERVICE_ROLE_KEY,
     { auth: { persistSession: false } },
   );
 }

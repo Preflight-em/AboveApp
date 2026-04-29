@@ -31,6 +31,7 @@ export default function TabLayout() {
       <Tabs.Screen name="index"    options={{ title: 'בית',    tabBarIcon: icon('home') }} />
       <Tabs.Screen name="planning" options={{ title: 'תכנון',  tabBarIcon: icon('navigation') }} />
       <Tabs.Screen name="check"    options={{ href: null }} />
+      <Tabs.Screen name="notam"    options={{ title: 'NOTAM',    tabBarIcon: icon('file-text') }} />
       <Tabs.Screen name="log"      options={{ title: 'היסטוריה', tabBarIcon: icon('clock') }} />
       <Tabs.Screen name="profile"  options={{ href: null }} />
     </Tabs>

@@ -121,7 +121,7 @@ export function ZoneBadge({ zoneType, size = 'md' }: Props) {
 
 const styles = StyleSheet.create({
   container: {
-    flexDirection: 'row',
+    flexDirection: 'row-reverse',
     alignItems: 'center',
     gap: 10,
     borderWidth: 1.5,
@@ -137,11 +137,13 @@ const styles = StyleSheet.create({
   label: {
     fontFamily: 'DMSans_700Bold',
     letterSpacing: 0.1,
+    textAlign: 'right',
   },
   sublabel: {
     fontFamily: 'DMSans_400Regular',
     fontSize: 12,
     marginTop: 2,
+    textAlign: 'right',
   },
   dot: {
     width: 8,
