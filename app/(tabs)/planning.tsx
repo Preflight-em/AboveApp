@@ -2,9 +2,8 @@
  * Planning screen — point + radius area selection.
  *
  * Phase 1: Area selection
- *   - Choose method: current location OR tap on map
- *   - If map mode: tap to place a pending pin, confirm it explicitly
- *   - Radius slider (50–500 m, step 50 m) shown after center is confirmed
+ *   - Tap on map to place a pending pin, confirm it explicitly
+ *   - Radius slider (50–500 m, step 1 m) shown after center is confirmed
  *   - "המשך" advances to Phase 2
  *
  * Phase 2: Date / time selection
@@ -39,29 +38,34 @@ const TOP_PAD      = Platform.OS === 'ios' ? 54 : 28;
 const SEARCH_TOP   = TOP_PAD + 60;
 const CONTROLS_TOP = TOP_PAD + 120;
 
-const RADIUS_STEPS = [50, 100, 150, 200, 250, 300, 350, 400, 450, 500];
-const THUMB_SIZE   = 24;
+const MIN_RADIUS = 50;
+const MAX_RADIUS = 500;
+const THUMB_SIZE = 24;
 
 // ── Radius slider ─────────────────────────────────────────────────────────────
 
-function RadiusSlider({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+function RadiusSlider({
+  value,
+  onChange,
+  onDragChange,
+}: {
+  value: number;
+  onChange: (v: number) => void;
+  onDragChange?: (v: number | null) => void;
+}) {
   const [trackWidth, setTrackWidth] = useState(0);
-  const stepIdx = Math.max(0, RADIUS_STEPS.indexOf(value));
+  const [dragValue, setDragValue]   = useState<number | null>(null);
+  const displayValue = dragValue ?? value;
 
-  const handleTouch = useCallback((x: number) => {
-    if (trackWidth === 0) return;
-    const ratio    = Math.max(0, Math.min(1, x / trackWidth));
-    const rawIdx   = Math.round(ratio * (RADIUS_STEPS.length - 1));
-    const clamped  = Math.max(0, Math.min(RADIUS_STEPS.length - 1, rawIdx));
-    onChange(RADIUS_STEPS[clamped]!);
-  }, [trackWidth, onChange]);
+  const clampToRange = useCallback((x: number): number => {
+    if (trackWidth === 0) return value;
+    const ratio = Math.max(0, Math.min(1, x / trackWidth));
+    return Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, Math.round(MIN_RADIUS + ratio * (MAX_RADIUS - MIN_RADIUS))));
+  }, [trackWidth, value]);
 
-  const thumbLeft = trackWidth > 0
-    ? (stepIdx / (RADIUS_STEPS.length - 1)) * (trackWidth - THUMB_SIZE)
-    : 0;
-  const fillWidth = trackWidth > 0
-    ? (stepIdx / (RADIUS_STEPS.length - 1)) * trackWidth
-    : 0;
+  const ratio     = (displayValue - MIN_RADIUS) / (MAX_RADIUS - MIN_RADIUS);
+  const thumbLeft = trackWidth > 0 ? ratio * (trackWidth - THUMB_SIZE) : 0;
+  const fillWidth = trackWidth > 0 ? ratio * trackWidth : 0;
 
   return (
     <View
@@ -69,10 +73,28 @@ function RadiusSlider({ value, onChange }: { value: number; onChange: (v: number
       onLayout={(e) => setTrackWidth(e.nativeEvent.layout.width)}
       onStartShouldSetResponder={() => true}
       onMoveShouldSetResponder={() => true}
-      onResponderGrant={(e: GestureResponderEvent) => handleTouch(e.nativeEvent.locationX)}
-      onResponderMove={(e: GestureResponderEvent) => handleTouch(e.nativeEvent.locationX)}
+      onResponderGrant={(e: GestureResponderEvent) => {
+        const v = clampToRange(e.nativeEvent.locationX);
+        setDragValue(v);
+        onDragChange?.(v);
+      }}
+      onResponderMove={(e: GestureResponderEvent) => {
+        const v = clampToRange(e.nativeEvent.locationX);
+        setDragValue(v);
+        onDragChange?.(v);
+      }}
+      onResponderRelease={(e: GestureResponderEvent) => {
+        const v = clampToRange(e.nativeEvent.locationX);
+        setDragValue(null);
+        onDragChange?.(null);
+        onChange(v);
+      }}
+      onResponderTerminate={() => {
+        setDragValue(null);
+        onDragChange?.(null);
+      }}
     >
-      <View style={[sliderStyles.rail]} />
+      <View style={sliderStyles.rail} />
       <View style={[sliderStyles.fill, { width: fillWidth }]} />
       <View style={[sliderStyles.thumb, { left: thumbLeft }]} />
     </View>
@@ -137,14 +159,13 @@ export default function PlanningScreen() {
   const mapRef         = useRef<FlightAreaMapHandle>(null);
   const [initialRegion, setInitialRegion]   = useState(DEFAULT_REGION);
   const [permissionGranted, setPermissionGranted] = useState(false);
-  const [mode, setMode]                     = useState<'current' | 'map' | null>(null);
+  const [mode, setMode]                     = useState<'map' | null>('map');
   const [pendingCenter, setPendingCenter]   = useState<Coordinate | null>(null);
   const [phase, setPhase]                   = useState<1 | 2>(
     mustPick && center ? 2 : 1
   );
   const [dateConfirmed, setDateConfirmed]   = useState(!mustPick);
-  const [locating, setLocating]             = useState(false);
-  const [locationError, setLocationError]   = useState<string | null>(null);
+  const [displayRadius, setDisplayRadius]   = useState<number | null>(null);
 
   // ── Sync when arriving from re-check ──────────────────────────────────────
   useEffect(() => {
@@ -189,40 +210,11 @@ export default function PlanningScreen() {
 
   // ── Handlers ──────────────────────────────────────────────────────────────
 
-  const handleCurrentLocation = async () => {
-    setLocationError(null);
-    setLocating(true);
-    try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted') {
-        setLocationError('נדרשת הרשאת מיקום. בדוק את הגדרות האפליקציה.');
-        return;
-      }
-      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      const coord: Coordinate = {
-        latitude:  loc.coords.latitude,
-        longitude: loc.coords.longitude,
-      };
-      setCenter(coord);
-      setMode('current');
-      setPendingCenter(null);
-    } catch {
-      setLocationError('לא ניתן לקבל מיקום. ודא שה-GPS פעיל ונסה שוב.');
-    } finally {
-      setLocating(false);
-    }
-  };
-
-  const handleMapModeSelect = () => {
-    setMode('map');
-    setPendingCenter(null);
-  };
-
-  // Map tap: only active in 'map' mode before a center is confirmed
+  // Map tap: only active before a center is confirmed
   const handleMapPress = useCallback((coord: Coordinate) => {
-    if (mode !== 'map' || center) return;
+    if (center) return;
     setPendingCenter(coord);
-  }, [mode, center]);
+  }, [center]);
 
   const handleConfirmCenter = () => {
     if (!pendingCenter) return;
@@ -233,11 +225,11 @@ export default function PlanningScreen() {
   const handleClear = () => {
     clearArea();
     setPendingCenter(null);
-    setMode(null);
+    setMode('map');
     setPhase(1);
   };
 
-  const handleRadiusChange = (v: number) => setRadius(v);
+  const handleRadiusChange = (v: number) => { setDisplayRadius(null); setRadius(v); };
 
   const handlePhase1Continue = () => {
     if (!center) return;
@@ -283,23 +275,6 @@ export default function PlanningScreen() {
       >
       </FlightAreaMap>
 
-      {/* Empty-state map hint */}
-      {!center && !pendingCenter && mode !== 'map' && (
-        <View style={styles.emptyOverlay} pointerEvents="none">
-          <View style={styles.emptyHintBubble}>
-            <Feather name="map-pin" size={20} color={colors.skyBlue} />
-            <Text style={styles.emptyHintText}>בחר שיטת סימון אזור הטיסה</Text>
-          </View>
-        </View>
-      )}
-      {mode === 'map' && !pendingCenter && !center && (
-        <View style={styles.emptyOverlay} pointerEvents="none">
-          <View style={styles.emptyHintBubble}>
-            <Feather name="target" size={20} color={colors.skyBlue} />
-            <Text style={styles.emptyHintText}>הקש על המפה לבחירת נקודת ייחוס</Text>
-          </View>
-        </View>
-      )}
 
       {/* Top bar */}
       <View style={[styles.topBar, { top: TOP_PAD }]}>
@@ -336,13 +311,6 @@ export default function PlanningScreen() {
           <Feather name="minus" size={20} color={colors.graphiteMid} />
         </TouchableOpacity>
       </View>
-      <TouchableOpacity
-        style={[styles.locateBtn, { top: CONTROLS_TOP + 89 + 12 }]}
-        onPress={handleCurrentLocation}
-      >
-        <Feather name="crosshair" size={20} color={colors.skyBlue} />
-      </TouchableOpacity>
-
       {/* Bottom panel */}
       <View style={[styles.bottomPanel, { bottom: bottomOffset }]}>
 
@@ -355,51 +323,11 @@ export default function PlanningScreen() {
                 <View style={styles.hintBar}>
                   <View style={styles.hintDot} />
                   <Text style={styles.hintText}>
-                    {mode === 'map' && !pendingCenter
-                      ? 'הקש על המפה לבחירת נקודת ייחוס'
-                      : mode === 'map' && pendingCenter
+                    {pendingCenter
                       ? 'נקודה נבחרה — אשר או הקש שוב לשינוי'
-                      : 'בחר שיטת סימון אזור הטיסה'}
+                      : 'הקש על המפה לבחירת נקודת ייחוס'}
                   </Text>
                 </View>
-
-                <View style={styles.hintDivider} />
-
-                {/* Mode buttons */}
-                <View style={styles.modeRow}>
-                  <TouchableOpacity
-                    style={[styles.modeBtn, mode === 'current' && styles.modeBtnActive]}
-                    onPress={handleCurrentLocation}
-                    disabled={locating}
-                  >
-                    <Feather
-                      name="crosshair"
-                      size={18}
-                      color={mode === 'current' ? '#fff' : colors.skyBlue}
-                    />
-                    <Text style={[styles.modeBtnText, mode === 'current' && styles.modeBtnTextActive]}>
-                      {locating ? 'מאתר...' : 'מיקום נוכחי'}
-                    </Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={[styles.modeBtn, mode === 'map' && styles.modeBtnActive]}
-                    onPress={handleMapModeSelect}
-                  >
-                    <Feather
-                      name="map-pin"
-                      size={18}
-                      color={mode === 'map' ? '#fff' : colors.skyBlue}
-                    />
-                    <Text style={[styles.modeBtnText, mode === 'map' && styles.modeBtnTextActive]}>
-                      בחר על המפה
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-
-                {locationError && (
-                  <Text style={styles.errorText}>{locationError}</Text>
-                )}
 
                 {/* Confirm pending point */}
                 {pendingCenter && (
@@ -434,12 +362,12 @@ export default function PlanningScreen() {
                 <View style={styles.radiusHeader}>
                   <Text style={styles.radiusLabel}>רדיוס טיסה</Text>
                   <View style={styles.radiusValueBadge}>
-                    <Text style={styles.radiusValue}>{radius}</Text>
+                    <Text style={styles.radiusValue}>{displayRadius ?? radius}</Text>
                     <Text style={styles.radiusUnit}>מ׳</Text>
                   </View>
                 </View>
 
-                <RadiusSlider value={radius} onChange={handleRadiusChange} />
+                <RadiusSlider value={radius} onChange={handleRadiusChange} onDragChange={setDisplayRadius} />
 
                 <View style={styles.radiusMinMax}>
                   <Text style={styles.radiusMinMaxText}>50 מ׳</Text>
@@ -454,7 +382,7 @@ export default function PlanningScreen() {
                   activeOpacity={0.85}
                 >
                   <Text style={styles.continueBtnText}>המשך לבחירת תאריך</Text>
-                  <Feather name="arrow-right" size={18} color="#fff" />
+                  <Feather name="arrow-left" size={18} color="#fff" />
                 </TouchableOpacity>
               </>
             )}
@@ -495,7 +423,7 @@ export default function PlanningScreen() {
               activeOpacity={0.85}
             >
               <Text style={styles.continueBtnText}>המשך לבדיקה</Text>
-              <Feather name="arrow-right" size={18} color="#fff" />
+              <Feather name="arrow-left" size={18} color="#fff" />
             </TouchableOpacity>
           </>
         )}
@@ -546,12 +474,6 @@ const styles = StyleSheet.create({
   zoomControls: { position: 'absolute', right: 16, ...mapBtnBase, borderRadius: 12, overflow: 'hidden' },
   mapIconBtn:   { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   divider:      { height: 1, backgroundColor: colors.border, marginHorizontal: 8 },
-  locateBtn: {
-    position: 'absolute', right: 16,
-    width: 44, height: 44, ...mapBtnBase, borderRadius: 12,
-    alignItems: 'center', justifyContent: 'center',
-  },
-
   bottomPanel: {
     position: 'absolute', left: 16, right: 16,
     backgroundColor: 'rgba(255,255,255,0.98)', borderRadius: 22,
@@ -561,45 +483,11 @@ const styles = StyleSheet.create({
     borderWidth: 1, borderColor: colors.border,
   },
 
-  // Empty-state overlay
-  emptyOverlay: {
-    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
-    alignItems: 'center', justifyContent: 'center',
-  },
-  emptyHintBubble: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    backgroundColor: 'rgba(255,255,255,0.93)',
-    paddingHorizontal: 20, paddingVertical: 14,
-    borderRadius: 20, borderWidth: 1, borderColor: colors.border,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1, shadowRadius: 12, elevation: 6,
-  },
-  emptyHintText: {
-    fontFamily: 'DMSans_500Medium', fontSize: 15, color: colors.graphite,
-  },
-
   // Shared bottom panel components
-  hintBar:  { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 2 },
+  hintBar:  { flexDirection: 'row-reverse', alignItems: 'center', gap: 8, paddingVertical: 2 },
   hintDot:  { width: 7, height: 7, borderRadius: 3.5, backgroundColor: colors.skyBlue },
-  hintText: { fontFamily: 'DMSans_400Regular', fontSize: 13, color: '#475569', flex: 1 },
+  hintText: { fontFamily: 'DMSans_400Regular', fontSize: 13, color: '#475569', flex: 1, textAlign: 'right' },
   hintDivider: { height: 1, backgroundColor: '#E2E8F0', marginVertical: 12 },
-
-  // Method picker
-  modeRow: { flexDirection: 'row', gap: 10 },
-  modeBtn: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-    paddingVertical: 13, borderRadius: 12,
-    backgroundColor: colors.surfaceElevated,
-    borderWidth: 1.5, borderColor: colors.skyBlue,
-  },
-  modeBtnActive: { backgroundColor: colors.skyBlue, borderColor: colors.skyBlue },
-  modeBtnText:     { fontFamily: 'DMSans_600SemiBold', fontSize: 14, color: colors.skyBlue },
-  modeBtnTextActive: { color: '#fff' },
-
-  errorText: {
-    fontFamily: 'DMSans_400Regular', fontSize: 12, color: colors.unsafe,
-    textAlign: 'center', marginTop: 8,
-  },
 
   // Confirm pending point
   confirmBtn: {
@@ -627,11 +515,11 @@ const styles = StyleSheet.create({
 
   // Radius picker
   radiusHeader: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between',
     marginBottom: 8,
   },
   radiusLabel: {
-    fontFamily: 'DMSans_500Medium', fontSize: 14, color: colors.graphite,
+    fontFamily: 'DMSans_500Medium', fontSize: 14, color: colors.graphite, textAlign: 'right',
   },
   radiusValueBadge: {
     flexDirection: 'row', alignItems: 'baseline', gap: 3,
@@ -652,13 +540,13 @@ const styles = StyleSheet.create({
   },
 
   // Phase 2
-  backRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  backText: { fontFamily: 'DMSans_500Medium', fontSize: 14, color: colors.skyBlue },
+  backRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 6, alignSelf: 'flex-start' },
+  backText: { fontFamily: 'DMSans_500Medium', fontSize: 14, color: colors.skyBlue, textAlign: 'right' },
 
   // Shared buttons
   continueBtn: {
     backgroundColor: colors.skyBlue, borderRadius: 14, paddingVertical: 16,
-    alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 8,
+    alignItems: 'center', flexDirection: 'row-reverse', justifyContent: 'center', gap: 8,
     marginTop: 12,
   },
   continueBtnDisabled: { backgroundColor: colors.graphiteLight },
