@@ -71,6 +71,8 @@ export default function SummaryScreen() {
   const data         = useFlightStore((s) => s.currentAnalysis);
   const selectedDate = useFlightStore((s) => s.selectedDate ?? new Date());
   const selectedHour = useFlightStore((s) => s.selectedHour ?? new Date().getHours());
+  const clearArea    = useFlightStore((s) => s.clearArea);
+  const clearAnalysis = useFlightStore((s) => s.clearAnalysis);
   const user         = useUserStore((s) => s.user);
 
   const [explanation, setExplanation] = useState<string | null>(null);
@@ -217,6 +219,12 @@ export default function SummaryScreen() {
   // Partial banner: suppress on override results — override is definitive regardless of data
   const showPartialBanner =
     risk.dataCompleteness === 'partial' && risk.kind !== 'override';
+
+  const handleCheckAnotherArea = () => {
+    clearArea();
+    clearAnalysis();
+    router.replace('/(tabs)/planning');
+  };
 
   return (
     <ScrollView
@@ -439,7 +447,7 @@ export default function SummaryScreen() {
       <View style={styles.actions}>
         <TouchableOpacity
           style={styles.confirmBtn}
-          onPress={() => router.replace('/(tabs)')}
+          onPress={handleCheckAnotherArea}
           activeOpacity={0.85}
         >
           <Text style={styles.confirmBtnText}>בדוק אזור אחר</Text>

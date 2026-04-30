@@ -27,6 +27,7 @@ import FlightAreaMap, { type FlightAreaMapHandle, type Coordinate } from '@/comp
 import { FlightDatePicker } from '@/components/ui/FlightDatePicker';
 import { useFlightStore } from '@/stores/flightStore';
 import { PlaceSearchBar } from '@/components/map/PlaceSearchBar';
+import { readValidLocationUpdate } from '@/utils/location';
 
 const DEFAULT_REGION = {
   latitude:  31.7683,
@@ -173,9 +174,11 @@ export default function PlanningScreen() {
         if (status !== 'granted') return;
         setPermissionGranted(true);
         const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        const { coordinate, isValid } = readValidLocationUpdate(loc, 'planning initial region');
+        if (!isValid || !coordinate) return;
         const region = {
-          latitude:  loc.coords.latitude,
-          longitude: loc.coords.longitude,
+          latitude:  coordinate.latitude,
+          longitude: coordinate.longitude,
           latitudeDelta:  0.04,
           longitudeDelta: 0.04,
         };
@@ -199,10 +202,11 @@ export default function PlanningScreen() {
         return;
       }
       const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      const coord: Coordinate = {
-        latitude:  loc.coords.latitude,
-        longitude: loc.coords.longitude,
-      };
+      const { coordinate: coord, isValid } = readValidLocationUpdate(loc, 'planning current location');
+      if (!isValid || !coord) {
+        setLocationError('המיקום שהתקבל אינו תקין. נסה שוב.');
+        return;
+      }
       setCenter(coord);
       setMode('current');
       setPendingCenter(null);

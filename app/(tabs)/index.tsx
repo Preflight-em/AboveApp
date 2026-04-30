@@ -23,6 +23,7 @@ import { type } from '@/constants/typography';
 import { useFlightStore } from '@/stores/flightStore';
 import { useOnboardingStore } from '@/stores/onboardingStore';
 import { OnboardingOverlay } from '@/components/ui/OnboardingOverlay';
+import { readValidLocationUpdate } from '@/utils/location';
 
 const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
 
@@ -59,9 +60,14 @@ export default function HomeScreen() {
       }
 
       const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      const { coordinate, isValid } = readValidLocationUpdate(loc, 'home immediate check');
+      if (!isValid || !coordinate) {
+        setError('המיקום שהתקבל אינו תקין. נסה שוב.');
+        return;
+      }
       const now = new Date();
 
-      setCenter({ latitude: loc.coords.latitude, longitude: loc.coords.longitude });
+      setCenter(coordinate);
       setRadius(50);
       setDate(now);
       setHour(now.getHours());

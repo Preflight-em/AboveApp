@@ -27,6 +27,7 @@ import { LoadingScreen } from '@/components/ui/LoadingScreen';
 import { ErrorScreen } from '@/components/ui/ErrorScreen';
 import { ZoneBadge, type ZoneType } from '@/components/ui/ZoneBadge';
 import { HamburgerMenu } from '@/components/ui/HamburgerMenu';
+import { readValidLocationUpdate } from '@/utils/location';
 
 const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
 
@@ -80,6 +81,8 @@ export default function CheckScreen() {
       if (status !== 'granted') return;
       setPermissionGranted(true);
       const loc = await Location.getCurrentPositionAsync({});
+      const { isValid } = readValidLocationUpdate(loc, 'check screen initial region');
+      if (!isValid) return;
       setLocation(loc);
     })();
   }, []);

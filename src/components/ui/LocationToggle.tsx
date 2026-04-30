@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Animated, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import { Ionicons } from '@expo/vector-icons';
+import { readValidLocationUpdate } from '@/utils/location';
 
 interface Props {
   onLocationChange?: (c: { latitude: number; longitude: number } | null) => void;
@@ -35,8 +36,10 @@ export function LocationToggle({ onLocationChange }: Props) {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') { setLabel('גישה נדחתה'); return; }
       const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      const { coordinate, isValid } = readValidLocationUpdate(loc, 'location toggle');
+      if (!isValid || !coordinate) { setLabel('מיקום לא תקין'); return; }
       setOn(true); setLabel('מיקום פעיל');
-      onLocationChange?.({ latitude: loc.coords.latitude, longitude: loc.coords.longitude });
+      onLocationChange?.(coordinate);
     } catch { setLabel('שגיאת מיקום'); }
     finally   { setLoading(false); }
   };
