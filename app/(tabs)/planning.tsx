@@ -26,16 +26,17 @@ import FlightAreaMap, { type FlightAreaMapHandle, type Coordinate } from '@/comp
 import { FlightDatePicker } from '@/components/ui/FlightDatePicker';
 import { useFlightStore } from '@/stores/flightStore';
 import { PlaceSearchBar } from '@/components/map/PlaceSearchBar';
+import { readValidLocationUpdate } from '@/utils/location';
 
 const DEFAULT_REGION = {
-  latitude:  31.7683,
+  latitude: 31.7683,
   longitude: 35.2137,
-  latitudeDelta:  0.04,
+  latitudeDelta: 0.04,
   longitudeDelta: 0.04,
 };
 
-const TOP_PAD      = Platform.OS === 'ios' ? 54 : 28;
-const SEARCH_TOP   = TOP_PAD + 60;
+const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
+const SEARCH_TOP = TOP_PAD + 60;
 const CONTROLS_TOP = TOP_PAD + 120;
 
 const MIN_RADIUS = 50;
@@ -54,7 +55,7 @@ function RadiusSlider({
   onDragChange?: (v: number | null) => void;
 }) {
   const [trackWidth, setTrackWidth] = useState(0);
-  const [dragValue, setDragValue]   = useState<number | null>(null);
+  const [dragValue, setDragValue] = useState<number | null>(null);
   const displayValue = dragValue ?? value;
 
   const clampToRange = useCallback((x: number): number => {
@@ -63,7 +64,7 @@ function RadiusSlider({
     return Math.max(MIN_RADIUS, Math.min(MAX_RADIUS, Math.round(MIN_RADIUS + ratio * (MAX_RADIUS - MIN_RADIUS))));
   }, [trackWidth, value]);
 
-  const ratio     = (displayValue - MIN_RADIUS) / (MAX_RADIUS - MIN_RADIUS);
+  const ratio = (displayValue - MIN_RADIUS) / (MAX_RADIUS - MIN_RADIUS);
   const thumbLeft = trackWidth > 0 ? ratio * (trackWidth - THUMB_SIZE) : 0;
   const fillWidth = trackWidth > 0 ? ratio * trackWidth : 0;
 
@@ -145,27 +146,27 @@ export default function PlanningScreen() {
   const mustPick = requireDatePick === '1';
 
   // ── Store ─────────────────────────────────────────────────────────────────
-  const center    = useFlightStore((s) => s.center);
-  const radius    = useFlightStore((s) => s.radius);
+  const center = useFlightStore((s) => s.center);
+  const radius = useFlightStore((s) => s.radius);
   const setCenter = useFlightStore((s) => s.setCenter);
   const setRadius = useFlightStore((s) => s.setRadius);
   const clearArea = useFlightStore((s) => s.clearArea);
   const selectedDate = useFlightStore((s) => s.selectedDate);
   const selectedHour = useFlightStore((s) => s.selectedHour);
-  const setDate      = useFlightStore((s) => s.setDate);
-  const setHour      = useFlightStore((s) => s.setHour);
+  const setDate = useFlightStore((s) => s.setDate);
+  const setHour = useFlightStore((s) => s.setHour);
 
   // ── Local UI state ────────────────────────────────────────────────────────
-  const mapRef         = useRef<FlightAreaMapHandle>(null);
-  const [initialRegion, setInitialRegion]   = useState(DEFAULT_REGION);
+  const mapRef = useRef<FlightAreaMapHandle>(null);
+  const [initialRegion, setInitialRegion] = useState(DEFAULT_REGION);
   const [permissionGranted, setPermissionGranted] = useState(false);
-  const [mode, setMode]                     = useState<'map' | null>('map');
-  const [pendingCenter, setPendingCenter]   = useState<Coordinate | null>(null);
-  const [phase, setPhase]                   = useState<1 | 2>(
+  const [mode, setMode] = useState<'map' | null>('map');
+  const [pendingCenter, setPendingCenter] = useState<Coordinate | null>(null);
+  const [phase, setPhase] = useState<1 | 2>(
     mustPick && center ? 2 : 1
   );
-  const [dateConfirmed, setDateConfirmed]   = useState(!mustPick);
-  const [displayRadius, setDisplayRadius]   = useState<number | null>(null);
+  const [dateConfirmed, setDateConfirmed] = useState(!mustPick);
+  const [displayRadius, setDisplayRadius] = useState<number | null>(null);
 
   // ── Sync when arriving from re-check ──────────────────────────────────────
   useEffect(() => {
@@ -178,9 +179,9 @@ export default function PlanningScreen() {
     if (center && mapRef.current) {
       const delta = Math.max(0.005, (radius * 3) / 111_139);
       mapRef.current.animateToRegion({
-        latitude:  center.latitude,
+        latitude: center.latitude,
         longitude: center.longitude,
-        latitudeDelta:  delta,
+        latitudeDelta: delta,
         longitudeDelta: delta,
       }, 600);
     }
@@ -194,10 +195,12 @@ export default function PlanningScreen() {
         if (status !== 'granted') return;
         setPermissionGranted(true);
         const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+        const { coordinate, isValid } = readValidLocationUpdate(loc, 'planning initial region');
+        if (!isValid || !coordinate) return;
         const region = {
-          latitude:  loc.coords.latitude,
-          longitude: loc.coords.longitude,
-          latitudeDelta:  0.04,
+          latitude: coordinate.latitude,
+          longitude: coordinate.longitude,
+          latitudeDelta: 0.04,
           longitudeDelta: 0.04,
         };
         setInitialRegion(region);
@@ -210,7 +213,37 @@ export default function PlanningScreen() {
 
   // ── Handlers ──────────────────────────────────────────────────────────────
 
-  // Map tap: only active before a center is confirmed
+  const handleCurrentLocation = async () => {
+    setLocationError(null);
+    setLocating(true);
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        setLocationError('נדרשת הרשאת מיקום. בדוק את הגדרות האפליקציה.');
+        return;
+      }
+      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      const { coordinate: coord, isValid } = readValidLocationUpdate(loc, 'planning current location');
+      if (!isValid || !coord) {
+        setLocationError('המיקום שהתקבל אינו תקין. נסה שוב.');
+        return;
+      }
+      setCenter(coord);
+      setMode('current');
+      setPendingCenter(null);
+    } catch {
+      setLocationError('לא ניתן לקבל מיקום. ודא שה-GPS פעיל ונסה שוב.');
+    } finally {
+      setLocating(false);
+    }
+  };
+
+  const handleMapModeSelect = () => {
+    setMode('map');
+    setPendingCenter(null);
+  };
+
+  // Map tap: only active in 'map' mode before a center is confirmed
   const handleMapPress = useCallback((coord: Coordinate) => {
     if (center) return;
     setPendingCenter(coord);
@@ -249,12 +282,12 @@ export default function PlanningScreen() {
   };
 
   // ── Date helpers (same as before) ─────────────────────────────────────────
-  const _now           = new Date();
-  const _rawHour       = _now.getHours();
-  const effectiveDate  = selectedDate ?? _now;
-  const effectiveHour  = selectedHour ?? (_rawHour < 5 ? 6 : _rawHour > 21 ? 18 : _rawHour);
+  const _now = new Date();
+  const _rawHour = _now.getHours();
+  const effectiveDate = selectedDate ?? _now;
+  const effectiveHour = selectedHour ?? (_rawHour < 5 ? 6 : _rawHour > 21 ? 18 : _rawHour);
 
-  const todayStart  = new Date(); todayStart.setHours(0, 0, 0, 0);
+  const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
   const maxPlanDate = new Date(todayStart); maxPlanDate.setDate(maxPlanDate.getDate() + 3); maxPlanDate.setHours(23, 59, 59, 999);
   const isDateInRange = effectiveDate >= todayStart && effectiveDate <= maxPlanDate;
 
@@ -291,9 +324,9 @@ export default function PlanningScreen() {
         style={[styles.searchBar, { top: SEARCH_TOP }]}
         onSelect={(coord) => {
           mapRef.current?.animateToRegion?.({
-            latitude:  coord.latitude,
+            latitude: coord.latitude,
             longitude: coord.longitude,
-            latitudeDelta:  0.03,
+            latitudeDelta: 0.03,
             longitudeDelta: 0.03,
           }, 800);
         }}
@@ -469,11 +502,11 @@ const styles = StyleSheet.create({
     fontFamily: 'SpaceMono_400Regular', fontSize: 12, color: colors.skyBlueDark,
   },
 
-  searchBar:   { position: 'absolute', left: 16, right: 16, zIndex: 20 },
+  searchBar: { position: 'absolute', left: 16, right: 16, zIndex: 20 },
 
   zoomControls: { position: 'absolute', right: 16, ...mapBtnBase, borderRadius: 12, overflow: 'hidden' },
-  mapIconBtn:   { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  divider:      { height: 1, backgroundColor: colors.border, marginHorizontal: 8 },
+  mapIconBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  divider: { height: 1, backgroundColor: colors.border, marginHorizontal: 8 },
   bottomPanel: {
     position: 'absolute', left: 16, right: 16,
     backgroundColor: 'rgba(255,255,255,0.98)', borderRadius: 22,
@@ -484,8 +517,8 @@ const styles = StyleSheet.create({
   },
 
   // Shared bottom panel components
-  hintBar:  { flexDirection: 'row-reverse', alignItems: 'center', gap: 8, paddingVertical: 2 },
-  hintDot:  { width: 7, height: 7, borderRadius: 3.5, backgroundColor: colors.skyBlue },
+  hintBar: { flexDirection: 'row-reverse', alignItems: 'center', gap: 8, paddingVertical: 2 },
+  hintDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: colors.skyBlue },
   hintText: { fontFamily: 'DMSans_400Regular', fontSize: 13, color: '#475569', flex: 1, textAlign: 'right' },
   hintDivider: { height: 1, backgroundColor: '#E2E8F0', marginVertical: 12 },
 

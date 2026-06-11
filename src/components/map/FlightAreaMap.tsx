@@ -17,7 +17,7 @@ import { StyleProp, ViewStyle } from 'react-native';
 import MapView, {
   Marker,
   Circle,
-  PROVIDER_DEFAULT,
+  PROVIDER_GOOGLE,
 } from 'react-native-maps';
 
 export type Coordinate = {
@@ -97,7 +97,7 @@ const FlightAreaMap = forwardRef<FlightAreaMapHandle, Props>(function FlightArea
       showsUserLocation={showsUserLocation}
       scrollEnabled={scrollEnabled}
       zoomEnabled={zoomEnabled}
-      provider={PROVIDER_DEFAULT}
+      provider={PROVIDER_GOOGLE}
     >
       {/* Confirmed center: filled circle overlay */}
       {center && (
