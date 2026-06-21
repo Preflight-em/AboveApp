@@ -3,12 +3,12 @@
  *
  * Phase 1: Area selection
  *   - Tap on map to place a pending pin, confirm it explicitly
- *   - Radius slider (50–500 m, step 1 m) shown after center is confirmed
+ *   - Radius slider (50–500 m) shown after center is confirmed (expandable)
  *   - "המשך" advances to Phase 2
  *
  * Phase 2: Date / time selection
  *   - FlightDatePicker unchanged
- *   - "המשך לבדיקה" navigates to /flight/analysis
+ *   - "בדוק תנאי טיסה" navigates to /flight/analysis
  *
  * Store writes: center (Coordinate | null), radius (number), selectedDate, selectedHour
  * Store reads:  center, radius, selectedDate, selectedHour
@@ -16,11 +16,12 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import {
   StyleSheet, Text, View, TouchableOpacity,
-  Platform, GestureResponderEvent,
+  Platform, GestureResponderEvent, Animated,
 } from 'react-native';
 import * as Location from 'expo-location';
 import { Feather } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
+import { Marker } from 'react-native-maps';
 import colors from '@/constants/colors';
 import FlightAreaMap, { type FlightAreaMapHandle, type Coordinate } from '@/components/map/FlightAreaMap';
 import { FlightDatePicker } from '@/components/ui/FlightDatePicker';
@@ -42,6 +43,9 @@ const CONTROLS_TOP = TOP_PAD + 120;
 const MIN_RADIUS = 50;
 const MAX_RADIUS = 500;
 const THUMB_SIZE = 24;
+
+// Slider section animated height
+const SLIDER_SECTION_H = 76;
 
 // ── Radius slider ─────────────────────────────────────────────────────────────
 
@@ -167,6 +171,32 @@ export default function PlanningScreen() {
   );
   const [dateConfirmed, setDateConfirmed] = useState(!mustPick);
   const [displayRadius, setDisplayRadius] = useState<number | null>(null);
+  const [sliderExpanded, setSliderExpanded] = useState(false);
+
+  // ── Animations ────────────────────────────────────────────────────────────
+  const confirmAnim = useRef(new Animated.Value(0)).current;
+  const sliderAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    Animated.timing(confirmAnim, {
+      toValue: pendingCenter ? 1 : 0,
+      duration: 220,
+      useNativeDriver: Platform.OS !== 'web',
+    }).start();
+  }, [!!pendingCenter]);
+
+  useEffect(() => {
+    Animated.timing(sliderAnim, {
+      toValue: sliderExpanded ? 1 : 0,
+      duration: 240,
+      useNativeDriver: false,
+    }).start();
+  }, [sliderExpanded]);
+
+  // Collapse slider when center is cleared
+  useEffect(() => {
+    if (!center) setSliderExpanded(false);
+  }, [center]);
 
   // ── Sync when arriving from re-check ──────────────────────────────────────
   useEffect(() => {
@@ -213,30 +243,30 @@ export default function PlanningScreen() {
 
   // ── Handlers ──────────────────────────────────────────────────────────────
 
-  const handleCurrentLocation = async () => {
-    setLocationError(null);
-    setLocating(true);
-    try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted') {
-        setLocationError('נדרשת הרשאת מיקום. בדוק את הגדרות האפליקציה.');
-        return;
-      }
-      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      const { coordinate: coord, isValid } = readValidLocationUpdate(loc, 'planning current location');
-      if (!isValid || !coord) {
-        setLocationError('המיקום שהתקבל אינו תקין. נסה שוב.');
-        return;
-      }
-      setCenter(coord);
-      setMode('current');
-      setPendingCenter(null);
-    } catch {
-      setLocationError('לא ניתן לקבל מיקום. ודא שה-GPS פעיל ונסה שוב.');
-    } finally {
-      setLocating(false);
-    }
-  };
+  // const handleCurrentLocation = async () => {
+  //   setLocationError(null);
+  //   setLocating(true);
+  //   try {
+  //     const { status } = await Location.requestForegroundPermissionsAsync();
+  //     if (status !== 'granted') {
+  //       setLocationError('נדרשת הרשאת מיקום. בדוק את הגדרות האפליקציה.');
+  //       return;
+  //     }
+  //     const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+  //     const { coordinate: coord, isValid } = readValidLocationUpdate(loc, 'planning current location');
+  //     if (!isValid || !coord) {
+  //       setLocationError('המיקום שהתקבל אינו תקין. נסה שוב.');
+  //       return;
+  //     }
+  //     setCenter(coord);
+  //     setMode('current');
+  //     setPendingCenter(null);
+  //   } catch {
+  //     setLocationError('לא ניתן לקבל מיקום. ודא שה-GPS פעיל ונסה שוב.');
+  //   } finally {
+  //     setLocating(false);
+  //   }
+  // };
 
   const handleMapModeSelect = () => {
     setMode('map');
@@ -281,7 +311,7 @@ export default function PlanningScreen() {
     router.push('/flight/analysis');
   };
 
-  // ── Date helpers (same as before) ─────────────────────────────────────────
+  // ── Date helpers ──────────────────────────────────────────────────────────
   const _now = new Date();
   const _rawHour = _now.getHours();
   const effectiveDate = selectedDate ?? _now;
@@ -293,6 +323,16 @@ export default function PlanningScreen() {
 
   const bottomOffset = Platform.OS === 'web' ? 90 : 50;
 
+  // Derived display
+  const activeRadius = displayRadius ?? radius;
+
+  // Top bar title based on state
+  const topTitle = phase === 2
+    ? 'בחירת זמן טיסה'
+    : center
+      ? 'אזור נבחר'
+      : 'בחר אזור לטיסה';
+
   // ── Render ─────────────────────────────────────────────────────────────────
   return (
     <View style={styles.container}>
@@ -303,23 +343,47 @@ export default function PlanningScreen() {
         onPress={handleMapPress}
         showsUserLocation={permissionGranted}
         center={center}
-        radius={radius}
+        radius={activeRadius}
         pendingCenter={pendingCenter}
       >
+        {/* Radius label pinned to the confirmed center */}
+        {center && (
+          <Marker
+            coordinate={center}
+            anchor={{ x: 0.5, y: 3.2 }}
+            tracksViewChanges={false}
+          >
+            <View style={styles.radiusMapLabel} pointerEvents="none">
+              <Text style={styles.radiusMapLabelText}>
+                {`רדיוס ${activeRadius} מ׳`}
+              </Text>
+            </View>
+          </Marker>
+        )}
       </FlightAreaMap>
-
 
       {/* Top bar */}
       <View style={[styles.topBar, { top: TOP_PAD }]}>
-        <Text style={styles.topTitle}>תכנון טיסה</Text>
-        {center && (
+        {phase === 2 && (
+          <TouchableOpacity style={styles.topBackBtn} onPress={handleBackToPhase1}>
+            <Feather name="arrow-right" size={18} color={colors.skyBlue} />
+          </TouchableOpacity>
+        )}
+        <Text style={styles.topTitle}>{topTitle}</Text>
+        {center && phase === 1 && (
           <View style={styles.phaseBadge}>
-            <Text style={styles.phaseBadgeText}>שלב {phase}/2</Text>
+            <View style={styles.phaseDot} />
+            <Text style={styles.phaseBadgeText}>שלב 1</Text>
+          </View>
+        )}
+        {phase === 2 && (
+          <View style={[styles.phaseBadge, styles.phaseBadge2]}>
+            <Text style={styles.phaseBadgeText}>שלב 2</Text>
           </View>
         )}
       </View>
 
-      {/* Place search bar — moves map only */}
+      {/* Place search bar */}
       <PlaceSearchBar
         style={[styles.searchBar, { top: SEARCH_TOP }]}
         onSelect={(coord) => {
@@ -332,7 +396,7 @@ export default function PlanningScreen() {
         }}
       />
 
-      {/* Zoom + locate controls */}
+      {/* Zoom controls */}
       <View style={[styles.zoomControls, { top: CONTROLS_TOP }]}>
         <TouchableOpacity style={styles.mapIconBtn}
           onPress={() => mapRef.current?.animateCamera?.({ zoom: 15 }, { duration: 400 })}>
@@ -344,15 +408,17 @@ export default function PlanningScreen() {
           <Feather name="minus" size={20} color={colors.graphiteMid} />
         </TouchableOpacity>
       </View>
-      {/* Bottom panel */}
+
+      {/* ── Bottom panel ─────────────────────────────────────────────────────── */}
       <View style={[styles.bottomPanel, { bottom: bottomOffset }]}>
 
-        {/* ── Phase 1 ─────────────────────────────────────────────────────── */}
+        {/* ── Phase 1 ──────────────────────────────────────────────────────── */}
         {phase === 1 && (
           <>
-            {/* No center yet: method picker */}
+            {/* No center yet */}
             {!center && (
               <>
+                {/* Guidance row */}
                 <View style={styles.hintBar}>
                   <View style={styles.hintDot} />
                   <Text style={styles.hintText}>
@@ -362,52 +428,99 @@ export default function PlanningScreen() {
                   </Text>
                 </View>
 
-                {/* Confirm pending point */}
-                {pendingCenter && (
-                  <>
-                    <View style={styles.hintDivider} />
+                {/* Animated confirm button */}
+                {pendingCenter !== null && (
+                  <Animated.View style={{ opacity: confirmAnim, marginTop: 12 }}>
                     <TouchableOpacity style={styles.confirmBtn} onPress={handleConfirmCenter} activeOpacity={0.85}>
                       <Feather name="check-circle" size={18} color="#fff" />
                       <Text style={styles.confirmBtnText}>אשר מיקום</Text>
                     </TouchableOpacity>
-                  </>
+                  </Animated.View>
                 )}
+
+                <View style={styles.hintDivider} />
+
+                {/* CTA — disabled until selection */}
+                <TouchableOpacity
+                  style={[styles.continueBtn, styles.continueBtnDisabled]}
+                  disabled
+                  activeOpacity={1}
+                >
+                  <Text style={styles.continueBtnText}>בדוק תנאי טיסה</Text>
+                </TouchableOpacity>
+
+                {/* Trust hints */}
+                <View style={styles.trustRow}>
+                  <Feather name="shield" size={11} color={colors.graphiteLight} />
+                  <Text style={styles.trustText}>מבוסס מיקום · יש לבדוק NOTAM בנפרד</Text>
+                </View>
               </>
             )}
 
-            {/* Center confirmed: radius picker + continue */}
+            {/* Center confirmed — area summary + radius control */}
             {center && (
               <>
-                <View style={styles.confirmedRow}>
-                  <View style={styles.confirmedLeft}>
-                    <Feather name="map-pin" size={16} color={colors.skyBlue} />
-                    <Text style={styles.confirmedLabel}>
-                      {center.latitude.toFixed(4)}, {center.longitude.toFixed(4)}
-                    </Text>
+                {/* Area label */}
+                <View style={styles.areaSelectedRow}>
+                  <View style={styles.areaSelectedBadge}>
+                    <Feather name="map-pin" size={13} color={colors.skyBlueDark} />
+                    <Text style={styles.areaSelectedBadgeText}>אזור נבחר</Text>
                   </View>
                   <TouchableOpacity onPress={handleClear} style={styles.clearBtn}>
                     <Text style={styles.clearBtnText}>נקה</Text>
                   </TouchableOpacity>
                 </View>
 
+                {/* Coordinates */}
+                <Text style={styles.coordsText}>
+                  {center.latitude.toFixed(4)}, {center.longitude.toFixed(4)}
+                </Text>
+
                 <View style={styles.hintDivider} />
 
-                <View style={styles.radiusHeader}>
-                  <Text style={styles.radiusLabel}>רדיוס טיסה</Text>
-                  <View style={styles.radiusValueBadge}>
-                    <Text style={styles.radiusValue}>{displayRadius ?? radius}</Text>
-                    <Text style={styles.radiusUnit}>מ׳</Text>
+                {/* Radius toggle row */}
+                <TouchableOpacity
+                  style={styles.radiusToggleRow}
+                  onPress={() => setSliderExpanded(!sliderExpanded)}
+                  activeOpacity={0.75}
+                >
+                  <Feather
+                    name={sliderExpanded ? 'chevron-up' : 'chevron-down'}
+                    size={16}
+                    color={colors.graphiteLight}
+                  />
+                  <View style={styles.radiusToggleLeft}>
+                    <Text style={styles.radiusLabel}>רדיוס טיסה</Text>
+                    <View style={styles.radiusValueBadge}>
+                      <Text style={styles.radiusValue}>{activeRadius}</Text>
+                      <Text style={styles.radiusUnit}>מ׳</Text>
+                    </View>
                   </View>
-                </View>
+                </TouchableOpacity>
 
-                <RadiusSlider value={radius} onChange={handleRadiusChange} onDragChange={setDisplayRadius} />
+                {/* Animated slider section */}
+                <Animated.View style={[
+                  styles.sliderSection,
+                  {
+                    maxHeight: sliderAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0, SLIDER_SECTION_H],
+                    }),
+                    opacity: sliderAnim,
+                  },
+                ]}>
+                  <RadiusSlider
+                    value={radius}
+                    onChange={handleRadiusChange}
+                    onDragChange={setDisplayRadius}
+                  />
+                  <View style={styles.radiusMinMax}>
+                    <Text style={styles.radiusMinMaxText}>50 מ׳</Text>
+                    <Text style={styles.radiusMinMaxText}>500 מ׳</Text>
+                  </View>
+                </Animated.View>
 
-                <View style={styles.radiusMinMax}>
-                  <Text style={styles.radiusMinMaxText}>50 מ׳</Text>
-                  <Text style={styles.radiusMinMaxText}>500 מ׳</Text>
-                </View>
-
-                <View style={styles.hintDivider} />
+                <View style={[styles.hintDivider, { marginTop: sliderExpanded ? 8 : 12 }]} />
 
                 <TouchableOpacity
                   style={styles.continueBtn}
@@ -417,6 +530,12 @@ export default function PlanningScreen() {
                   <Text style={styles.continueBtnText}>המשך לבחירת תאריך</Text>
                   <Feather name="arrow-left" size={18} color="#fff" />
                 </TouchableOpacity>
+
+                {/* Trust hints */}
+                <View style={styles.trustRow}>
+                  <Feather name="shield" size={11} color={colors.graphiteLight} />
+                  <Text style={styles.trustText}>מבוסס מיקום · יש לבדוק NOTAM בנפרד</Text>
+                </View>
               </>
             )}
           </>
@@ -425,13 +544,6 @@ export default function PlanningScreen() {
         {/* ── Phase 2: date / time ─────────────────────────────────────────── */}
         {phase === 2 && (
           <>
-            <TouchableOpacity style={styles.backRow} onPress={handleBackToPhase1}>
-              <Feather name="arrow-left" size={16} color={colors.skyBlue} />
-              <Text style={styles.backText}>שנה אזור טיסה</Text>
-            </TouchableOpacity>
-
-            <View style={styles.hintDivider} />
-
             <FlightDatePicker
               selectedDate={effectiveDate}
               selectedHour={effectiveHour}
@@ -446,6 +558,9 @@ export default function PlanningScreen() {
               <Text style={styles.dateRangeError}>ניתן לתכנן עד 3 ימים קדימה בלבד</Text>
             )}
 
+            <View style={styles.hintDivider} />
+
+            {/* CTA with subtitle */}
             <TouchableOpacity
               style={[
                 styles.continueBtn,
@@ -455,9 +570,18 @@ export default function PlanningScreen() {
               disabled={!dateConfirmed || !isDateInRange}
               activeOpacity={0.85}
             >
-              <Text style={styles.continueBtnText}>המשך לבדיקה</Text>
               <Feather name="arrow-left" size={18} color="#fff" />
+              <View style={styles.ctaTextBlock}>
+                <Text style={styles.continueBtnText}>בדוק תנאי טיסה</Text>
+                <Text style={styles.ctaSubtitle}>קבל אינדיקציה לאזור הנבחר</Text>
+              </View>
             </TouchableOpacity>
+
+            {/* Trust hints */}
+            <View style={styles.trustRow}>
+              <Feather name="shield" size={11} color={colors.graphiteLight} />
+              <Text style={styles.trustText}>מבוסס מיקום · יש לבדוק NOTAM בנפרד</Text>
+            </View>
           </>
         )}
       </View>
@@ -481,11 +605,14 @@ const mapBtnBase = {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.cloudWhite },
 
+  // ── Top bar ────────────────────────────────────────────────────────────────
   topBar: {
     position: 'absolute', left: 16, right: 16,
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 8,
     backgroundColor: 'rgba(255,255,255,0.97)',
-    paddingHorizontal: 18, paddingVertical: 12, borderRadius: 18,
+    paddingHorizontal: 16, paddingVertical: 12, borderRadius: 18,
     shadowColor: '#000', shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.1, shadowRadius: 12, elevation: 4,
     borderWidth: 1, borderColor: colors.border,
@@ -494,19 +621,51 @@ const styles = StyleSheet.create({
     fontFamily: 'DMSans_700Bold', fontSize: 17,
     color: colors.graphite, flex: 1, textAlign: 'center',
   },
+  topBackBtn: {
+    width: 32, height: 32,
+    alignItems: 'center', justifyContent: 'center',
+  },
   phaseBadge: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 5,
     backgroundColor: colors.skyBlueLight,
-    paddingHorizontal: 12, paddingVertical: 5, borderRadius: 12,
+    paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12,
+  },
+  phaseBadge2: {
+    backgroundColor: colors.surfaceElevated,
+  },
+  phaseDot: {
+    width: 6, height: 6, borderRadius: 3,
+    backgroundColor: colors.skyBlue,
   },
   phaseBadgeText: {
-    fontFamily: 'SpaceMono_400Regular', fontSize: 12, color: colors.skyBlueDark,
+    fontFamily: 'SpaceMono_400Regular', fontSize: 11, color: colors.skyBlueDark,
   },
 
+  // ── Search + zoom ──────────────────────────────────────────────────────────
   searchBar: { position: 'absolute', left: 16, right: 16, zIndex: 20 },
-
   zoomControls: { position: 'absolute', right: 16, ...mapBtnBase, borderRadius: 12, overflow: 'hidden' },
   mapIconBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   divider: { height: 1, backgroundColor: colors.border, marginHorizontal: 8 },
+
+  // ── Radius map label (inside MapView via Marker children) ──────────────────
+  radiusMapLabel: {
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    borderRadius: 8,
+    paddingHorizontal: 10, paddingVertical: 4,
+    borderWidth: 1, borderColor: colors.border,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1, shadowRadius: 3,
+    elevation: 2,
+  },
+  radiusMapLabelText: {
+    fontFamily: 'SpaceMono_400Regular', fontSize: 11,
+    color: colors.skyBlueDark,
+  },
+
+  // ── Bottom panel ───────────────────────────────────────────────────────────
   bottomPanel: {
     position: 'absolute', left: 16, right: 16,
     backgroundColor: 'rgba(255,255,255,0.98)', borderRadius: 22,
@@ -530,13 +689,23 @@ const styles = StyleSheet.create({
   },
   confirmBtnText: { fontFamily: 'DMSans_700Bold', fontSize: 15, color: '#fff' },
 
-  // Confirmed center row
-  confirmedRow: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+  // Area selected (center confirmed)
+  areaSelectedRow: {
+    flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between',
+    marginBottom: 6,
   },
-  confirmedLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 },
-  confirmedLabel: {
-    fontFamily: 'SpaceMono_400Regular', fontSize: 12, color: colors.graphiteMid,
+  areaSelectedBadge: {
+    flexDirection: 'row-reverse', alignItems: 'center', gap: 5,
+    backgroundColor: colors.skyBlueLight,
+    paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10,
+  },
+  areaSelectedBadgeText: {
+    fontFamily: 'DMSans_700Bold', fontSize: 12, color: colors.skyBlueDark,
+  },
+  coordsText: {
+    fontFamily: 'SpaceMono_400Regular', fontSize: 11,
+    color: colors.graphiteLight, textAlign: 'right',
+    marginBottom: 2,
   },
   clearBtn: {
     paddingHorizontal: 12, paddingVertical: 6,
@@ -546,10 +715,12 @@ const styles = StyleSheet.create({
     fontFamily: 'DMSans_500Medium', fontSize: 12, color: colors.unsafe,
   },
 
-  // Radius picker
-  radiusHeader: {
+  // Radius toggle row (tap to expand slider)
+  radiusToggleRow: {
     flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between',
-    marginBottom: 8,
+  },
+  radiusToggleLeft: {
+    flexDirection: 'row-reverse', alignItems: 'center', gap: 10, flex: 1,
   },
   radiusLabel: {
     fontFamily: 'DMSans_500Medium', fontSize: 14, color: colors.graphite, textAlign: 'right',
@@ -557,13 +728,19 @@ const styles = StyleSheet.create({
   radiusValueBadge: {
     flexDirection: 'row', alignItems: 'baseline', gap: 3,
     backgroundColor: colors.skyBlueLight,
-    paddingHorizontal: 12, paddingVertical: 4, borderRadius: 10,
+    paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10,
   },
   radiusValue: {
-    fontFamily: 'SpaceMono_700Bold', fontSize: 18, color: colors.skyBlueDark,
+    fontFamily: 'SpaceMono_700Bold', fontSize: 16, color: colors.skyBlueDark,
   },
   radiusUnit: {
     fontFamily: 'DMSans_500Medium', fontSize: 12, color: colors.skyBlueDark,
+  },
+
+  // Animated slider section
+  sliderSection: {
+    overflow: 'hidden',
+    marginTop: 8,
   },
   radiusMinMax: {
     flexDirection: 'row', justifyContent: 'space-between', marginTop: 2,
@@ -573,18 +750,6 @@ const styles = StyleSheet.create({
   },
 
   // Phase 2
-  backRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 6, alignSelf: 'flex-start' },
-  backText: { fontFamily: 'DMSans_500Medium', fontSize: 14, color: colors.skyBlue, textAlign: 'right' },
-
-  // Shared buttons
-  continueBtn: {
-    backgroundColor: colors.skyBlue, borderRadius: 14, paddingVertical: 16,
-    alignItems: 'center', flexDirection: 'row-reverse', justifyContent: 'center', gap: 8,
-    marginTop: 12,
-  },
-  continueBtnDisabled: { backgroundColor: colors.graphiteLight },
-  continueBtnText: { fontFamily: 'DMSans_700Bold', fontSize: 16, color: '#fff', letterSpacing: 0.3 },
-
   dateRequiredHint: {
     fontFamily: 'DMSans_400Regular', fontSize: 12,
     color: colors.caution, textAlign: 'center', marginTop: 8,
@@ -592,5 +757,31 @@ const styles = StyleSheet.create({
   dateRangeError: {
     fontFamily: 'DMSans_500Medium', fontSize: 12,
     color: colors.unsafe, textAlign: 'center', marginTop: 8,
+  },
+
+  // Shared CTA button
+  continueBtn: {
+    backgroundColor: colors.skyBlue, borderRadius: 14, paddingVertical: 14,
+    alignItems: 'center', flexDirection: 'row-reverse', justifyContent: 'center', gap: 8,
+    marginTop: 4,
+  },
+  continueBtnDisabled: { backgroundColor: colors.graphiteLight },
+  continueBtnText: { fontFamily: 'DMSans_700Bold', fontSize: 16, color: '#fff', letterSpacing: 0.3 },
+
+  // Phase 2 CTA text block
+  ctaTextBlock: { alignItems: 'center', gap: 2 },
+  ctaSubtitle: {
+    fontFamily: 'DMSans_400Regular', fontSize: 11,
+    color: 'rgba(255,255,255,0.75)', letterSpacing: 0.2,
+  },
+
+  // Trust layer
+  trustRow: {
+    flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center',
+    gap: 5, marginTop: 10,
+  },
+  trustText: {
+    fontFamily: 'DMSans_400Regular', fontSize: 11,
+    color: colors.graphiteLight, textAlign: 'center',
   },
 });

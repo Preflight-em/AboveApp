@@ -1,13 +1,19 @@
 /**
  * Core user type.
  *
- * TODO: When Supabase Auth is wired, extend this with a `supabaseId` field
- * and map it from the auth.users table.
+ * `name` is kept for backward compatibility — it equals `${firstName} ${lastName}`.
+ * New code should prefer firstName + lastName separately.
+ *
+ * TODO: When Supabase Auth is wired, add a `supabaseId` field and map from auth.users.
  */
 export interface User {
   id: string;
-  name: string;
+  firstName: string;
+  lastName: string;
+  name: string;                           // display name — equals `${firstName} ${lastName}`
   email: string;
   licenseType: string;
   droneModel: string;
+  droneWeightGrams?: number | null;
+  droneRegistrationNumber?: string | null;
 }

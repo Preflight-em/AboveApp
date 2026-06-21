@@ -516,7 +516,7 @@ const styles = StyleSheet.create({
   grid:     { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginHorizontal: 16, marginBottom: 12 },
   card:     { width: '47.5%', backgroundColor: '#FFFFFF', borderRadius: 16, padding: 16, minHeight: 100, justifyContent: 'space-between', borderWidth: 1, borderColor: '#E2E8F0', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.06, shadowRadius: 6, elevation: 2 },
   cardIcon:  { width: 36, height: 36, borderRadius: 10, backgroundColor: '#EFF6FF', alignItems: 'center', justifyContent: 'center' },
-  cardValue: { fontFamily: 'SpaceMono_700Bold', fontSize: 22, color: '#1E293B', marginBottom: 2, textAlign: 'right' },
+  cardValue: { fontFamily: 'DMSans_700Bold', fontSize: 22, color: '#1E293B', marginBottom: 2, textAlign: 'right' },
   cardLabel: { fontFamily: 'DMSans_400Regular', fontSize: 11, color: '#94A3B8', letterSpacing: 0.5, textTransform: 'uppercase', textAlign: 'right' },
 
   // ── Param rows (altitude limit + batteries — shared style)
@@ -525,7 +525,7 @@ const styles = StyleSheet.create({
   paramRow:        { backgroundColor: '#FFFFFF', marginHorizontal: 16, borderRadius: 16, padding: 16, flexDirection: 'row-reverse', alignItems: 'center', gap: 12, marginBottom: 12, borderWidth: 1, borderColor: '#E2E8F0', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.06, shadowRadius: 6, elevation: 2 },
   paramRowContent: { flex: 1 },
   paramRowLabel:   { fontFamily: 'DMSans_400Regular', fontSize: 11, color: '#94A3B8', letterSpacing: 0.5, textTransform: 'uppercase', marginBottom: 4, textAlign: 'right' },
-  paramRowValue:   { fontFamily: 'SpaceMono_700Bold', fontSize: 22, color: '#1E293B', textAlign: 'right' },
+  paramRowValue:   { fontFamily: 'DMSans_700Bold', fontSize: 22, color: '#1E293B', textAlign: 'right' },
 
   // ── Partial data banner
   partialBanner: { flexDirection: 'row-reverse', alignItems: 'flex-start', gap: 8, paddingHorizontal: 14, paddingVertical: 12, backgroundColor: '#FFFBEB', borderRadius: 10, borderWidth: 1, borderColor: '#FCD34D', marginHorizontal: 16, marginBottom: 16 },

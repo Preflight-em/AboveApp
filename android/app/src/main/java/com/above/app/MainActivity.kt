@@ -1,4 +1,4 @@
-package com.anonymous.preflighthq
+package com.above.app
 import expo.modules.splashscreen.SplashScreenManager
 
 import android.os.Build

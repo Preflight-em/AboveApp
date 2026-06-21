@@ -4,7 +4,40 @@
     <option name="autoReloadType" value="NONE" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="7ddccfcd-baf1-457f-ae31-a3b22eeb0add" name="Changes" comment="" />
+    <list default="true" id="7ddccfcd-baf1-457f-ae31-a3b22eeb0add" name="Changes" comment="">
+      <change beforePath="$PROJECT_DIR$/.claude/settings.json" beforeDir="false" afterPath="$PROJECT_DIR$/.claude/settings.json" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.expo/prebuild/cached-packages.json" beforeDir="false" afterPath="$PROJECT_DIR$/.expo/prebuild/cached-packages.json" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.expo/xcodebuild.log" beforeDir="false" afterPath="$PROJECT_DIR$/.expo/xcodebuild.log" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/misc.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/misc.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/build.gradle" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/build.gradle" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/src/main/AndroidManifest.xml" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/src/main/AndroidManifest.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/src/main/java/com/anonymous/preflighthq/MainActivity.kt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/src/main/java/com/anonymous/preflighthq/MainApplication.kt" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/gradle/wrapper/gradle-wrapper.properties" beforeDir="false" afterPath="$PROJECT_DIR$/android/gradle/wrapper/gradle-wrapper.properties" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app.config.js" beforeDir="false" afterPath="$PROJECT_DIR$/app.config.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app.json" beforeDir="false" afterPath="$PROJECT_DIR$/app.json" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/(tabs)/_layout.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/app/(tabs)/_layout.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/(tabs)/index.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/app/(tabs)/index.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/(tabs)/log.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/app/(tabs)/log.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/(tabs)/notam.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/app/(tabs)/notam.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/(tabs)/planning.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/app/(tabs)/planning.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/(tabs)/profile.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/app/(tabs)/profile.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/_layout.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/app/_layout.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/flight/[id].tsx" beforeDir="false" afterPath="$PROJECT_DIR$/app/flight/[id].tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/flight/analysis.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/app/flight/analysis.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/flight/summary.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/app/flight/summary.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Podfile" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Podfile" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Podfile.lock" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Podfile.lock" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/PreflightHQ.xcodeproj/project.pbxproj" beforeDir="false" afterPath="$PROJECT_DIR$/ios/PreflightHQ.xcodeproj/project.pbxproj" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/PreflightHQ/AppDelegate.swift" beforeDir="false" afterPath="$PROJECT_DIR$/ios/PreflightHQ/AppDelegate.swift" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/PreflightHQ/Info.plist" beforeDir="false" afterPath="$PROJECT_DIR$/ios/PreflightHQ/Info.plist" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/components/ui/RecentFlightsCard.tsx" beforeDir="false" afterPath="$PROJECT_DIR$/src/components/ui/RecentFlightsCard.tsx" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/stores/index.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/stores/index.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/stores/userStore.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/stores/userStore.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/src/types/user.ts" beforeDir="false" afterPath="$PROJECT_DIR$/src/types/user.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/supabase/functions/flights/index.ts" beforeDir="false" afterPath="$PROJECT_DIR$/supabase/functions/flights/index.ts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/supabase/functions/users/index.ts" beforeDir="false" afterPath="$PROJECT_DIR$/supabase/functions/users/index.ts" afterDir="false" />
+    </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
     <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
@@ -16,10 +49,10 @@
   <component name="Git.Settings">
     <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$" />
   </component>
-  <component name="ProjectColorInfo"><![CDATA[{
-  "associatedIndex": 1,
-  "fromUser": false
-}]]></component>
+  <component name="ProjectColorInfo">{
+  &quot;associatedIndex&quot;: 1,
+  &quot;fromUser&quot;: false
+}</component>
   <component name="ProjectId" id="3D2zx0SWqrBPDZOpxdHYRZZNkYZ" />
   <component name="ProjectViewState">
     <option name="hideEmptyMiddlePackages" value="true" />
@@ -34,7 +67,7 @@
     "RunOnceActivity.readMode.enableVisualFormatting": "true",
     "cf.first.check.clang-format": "false",
     "cidr.known.project.marker": "true",
-    "git-widget-placeholder": "main",
+    "git-widget-placeholder": "featere/flight__planing",
     "kotlin-language-version-configured": "true",
     "last_opened_file_path": "/Users/orenbont/Preflight-hq"
   }

@@ -53,7 +53,7 @@ export default function RootLayout() {
     // and the user remains null — screens that require auth will skip their
     // data fetches gracefully.
     getStableDeviceId().then((deviceId) =>
-      api.post<{ id: string; name: string; email: string; licenseType: string; droneModel: string }>(
+      api.post<{ id: string; firstName?: string; lastName?: string; name: string; email: string; licenseType: string; droneModel: string }>(
         '/users/register',
         { deviceId },
       ),
@@ -61,6 +61,8 @@ export default function RootLayout() {
       if (res.data) {
         setUser({
           id:          res.data.id,
+          firstName:   res.data.firstName   ?? '',
+          lastName:    res.data.lastName    ?? '',
           name:        res.data.name        ?? 'Above User',
           email:       res.data.email       ?? '',
           licenseType: res.data.licenseType ?? '',
@@ -81,10 +83,13 @@ export default function RootLayout() {
   return (
     <Stack screenOptions={{ headerShown: false }}>
       <Stack.Screen name="(tabs)" />
+      <Stack.Screen name="login"          options={{ animation: 'fade' }} />
       <Stack.Screen name="flight/analysis" options={{ animation: 'fade' }} />
       <Stack.Screen name="flight/summary" options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="flight/[id]"    options={{ animation: 'slide_from_right' }} />
-      <Stack.Screen name="notam/index"   options={{ animation: 'slide_from_bottom' }} />
+      <Stack.Screen name="notam/index"    options={{ animation: 'slide_from_bottom' }} />
+      <Stack.Screen name="drone/new"      options={{ animation: 'slide_from_bottom' }} />
+      <Stack.Screen name="drone/manage"   options={{ animation: 'slide_from_right' }} />
     </Stack>
   );
 }

@@ -1,171 +1,523 @@
 /**
- * Entry screen — the main entry point for Above.
- *
- * Two actions:
- * - Immediate check: get current location → analysis → result
- * - Plan a flight: navigate to the planning tab
+ * Dashboard — home screen with personal summary and recent flights.
  */
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Image,
   Linking,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import colors from '@/constants/colors';
 import { type } from '@/constants/typography';
+import api from '@/services/api';
 import { useFlightStore } from '@/stores/flightStore';
+import { useUserStore } from '@/stores/userStore';
 import { useOnboardingStore } from '@/stores/onboardingStore';
+import { useDroneStore, useActiveDrone } from '@/stores/droneStore';
 import { OnboardingOverlay } from '@/components/ui/OnboardingOverlay';
 import { readValidLocationUpdate } from '@/utils/location';
 
 const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
 
-export default function HomeScreen() {
-  const [loading, setLoading]         = useState(false);
-  const [error, setError]             = useState<string | null>(null);
-  const [needsSettings, setNeedsSettings] = useState(false);
+// ── Helpers ───────────────────────────────────────────────────────────────────
 
-  const hasSeenOnboarding   = useOnboardingStore((s) => s.hasSeenOnboarding);
-  const markOnboardingSeen  = useOnboardingStore((s) => s.markOnboardingSeen);
+function getVerdict(statusOrLevel?: string): { label: string; color: string; icon: string } {
+  switch (statusOrLevel) {
+    case 'SAFE_TO_FLY':
+    case 'green':
+      return { label: 'מותר לטוס', color: colors.safe, icon: 'check-circle' };
+    case 'FLY_WITH_CAUTION':
+    case 'yellow':
+      return { label: 'בזהירות', color: colors.caution, icon: 'alert-triangle' };
+    case 'DO_NOT_FLY':
+    case 'red':
+      return { label: 'אסור לטוס', color: colors.unsafe, icon: 'x-circle' };
+    default:
+      return { label: 'לא ידוע', color: colors.graphiteLight, icon: 'help-circle' };
+  }
+}
+
+function formatDateShort(dateStr: string): string {
+  const d = new Date(dateStr);
+  if (isNaN(d.getTime())) return '';
+  const now = new Date();
+  const diffDays = Math.round((
+    new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() -
+    new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  ) / 86_400_000);
+  const time = d.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
+  if (diffDays === 0) return `היום ${time}`;
+  if (diffDays === -1) return `אתמול ${time}`;
+  return d.toLocaleDateString('he-IL', { day: 'numeric', month: 'short' });
+}
+
+const LICENSE_LABELS: Record<string, string> = {
+  recreational: 'טייס פנאי',
+  commercial: 'טייס מסחרי',
+  advanced: 'טייס מתקדם',
+};
+
+function firstNameOf(fullName?: string | null): string {
+  return fullName?.split(' ')[0] ?? '';
+}
+
+function greetingPrefix(): string {
+  const h = new Date().getHours();
+  if (h < 12) return 'בוקר טוב';
+  if (h < 17) return 'צהריים טובים';
+  return 'ערב טוב';
+}
+
+function pilotBadgeLabel(count: number): string {
+  if (count < 50) return 'מתחיל';
+  if (count <= 200) return 'פעיל';
+  return 'מנוסה';
+}
+
+// Display-only shorteners — trim verbose stored values for the compact profile card.
+const DRONE_BRANDS = ['DJI', 'Autel', 'Parrot'];
+
+function shortDroneModel(model?: string | null): string {
+  const m = model?.trim() ?? '';
+  for (const brand of DRONE_BRANDS) {
+    if (m.toLowerCase().startsWith(`${brand.toLowerCase()} `)) {
+      return m.slice(brand.length).trim();
+    }
+  }
+  return m;
+}
+
+function shortLicenseLabel(label?: string | null): string {
+  const l = label?.trim() ?? '';
+  const idx = l.indexOf('עד');
+  return idx >= 0 ? l.slice(idx).trim() : l;
+}
+
+// ── Screen ────────────────────────────────────────────────────────────────────
+
+export default function HomeScreen() {
+  const user = useUserStore((s) => s.user);
+  const hasSeenOnboarding = useOnboardingStore((s) => s.hasSeenOnboarding);
+  const markOnboardingSeen = useOnboardingStore((s) => s.markOnboardingSeen);
+
+  const activeDrone = useActiveDrone();
+  const justAdded = useDroneStore((s) => s.justAdded);
+  const clearJustAdded = useDroneStore((s) => s.clearJustAdded);
 
   const setCenter = useFlightStore((s) => s.setCenter);
   const setRadius = useFlightStore((s) => s.setRadius);
-  const setDate   = useFlightStore((s) => s.setDate);
-  const setHour   = useFlightStore((s) => s.setHour);
+  const setDate = useFlightStore((s) => s.setDate);
+  const setHour = useFlightStore((s) => s.setHour);
+
+  const [checkLoading, setCheckLoading] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const [needsSettings, setNeedsSettings] = useState(false);
+
+  const [flights, setFlights] = useState<any[]>([]);
+  const [flightsLoading, setFlightsLoading] = useState(false);
+  const [totalFlightsCount, setTotalFlightsCount] = useState<number>(0);
+
+  // One-shot "נוסף בהצלחה" toast — shown when returning from the add-drone screen.
+  const toastOpacity = useRef(new Animated.Value(0)).current;
+  useFocusEffect(
+    React.useCallback(() => {
+      if (!justAdded) return;
+      clearJustAdded();
+      Animated.sequence([
+        Animated.timing(toastOpacity, { toValue: 1, duration: 250, useNativeDriver: true }),
+        Animated.delay(2000),
+        Animated.timing(toastOpacity, { toValue: 0, duration: 350, useNativeDriver: true }),
+      ]).start();
+    }, [justAdded, clearJustAdded, toastOpacity]),
+  );
+
+  // Reload flights each time the tab is focused
+  useFocusEffect(
+    React.useCallback(() => {
+      if (!user) return;
+      setFlightsLoading(true);
+      Promise.all([
+        api.get<{ count: number }>(`/flights?userId=${user.id}&countOnly=true`),
+        api.get<any[]>(`/flights?userId=${user.id}&limit=5`),
+      ]).then(([countRes, recentRes]) => {
+        if (!countRes.error && countRes.data != null) {
+          setTotalFlightsCount(countRes.data.count);
+        }
+        if (!recentRes.error && Array.isArray(recentRes.data)) {
+          setFlights(recentRes.data);
+        }
+        setFlightsLoading(false);
+      });
+    }, [user]),
+  );
 
   const handleCheckNow = async () => {
+    // Guard: a flight check is meaningless without an active drone. Even if the
+    // button was somehow enabled, never start a check — send the user to add one.
+    if (!activeDrone) {
+      router.push('/drone/new');
+      return;
+    }
+
     try {
-      setLoading(true);
-      setError(null);
+      setCheckLoading(true);
+      setCheckError(null);
       setNeedsSettings(false);
 
       const { status, canAskAgain } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') {
         if (!canAskAgain) {
-          // Permission permanently denied — user must enable in device Settings
-          setError('גישה למיקום חסומה. יש לאפשר גישה בהגדרות המכשיר.');
+          setCheckError('גישה למיקום חסומה. יש לאפשר גישה בהגדרות המכשיר.');
           setNeedsSettings(true);
         } else {
-          // Denied this time but can ask again
-          setError('נדרשת גישה למיקום כדי לבדוק היתר טיסה במיקום הנוכחי.');
+          setCheckError('נדרשת גישה למיקום כדי לבדוק היתר טיסה.');
         }
         return;
       }
-
       const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      const { coordinate, isValid } = readValidLocationUpdate(loc, 'home immediate check');
-      if (!isValid || !coordinate) {
-        setError('המיקום שהתקבל אינו תקין. נסה שוב.');
-        return;
-      }
-      const now = new Date();
 
-      setCenter(coordinate);
+      const now = new Date();
       setRadius(50);
       setDate(now);
       setHour(now.getHours());
-
       router.push('/flight/analysis');
     } catch {
-      setError('לא ניתן לקבל מיקום. בדוק שה-GPS מופעל ונסה שוב.');
+      setCheckError('לא ניתן לקבל מיקום. בדוק שה-GPS מופעל ונסה שוב.');
     } finally {
-      setLoading(false);
+      setCheckLoading(false);
     }
   };
 
+  const licenseLabel = user?.licenseType
+    ? (LICENSE_LABELS[user.licenseType] ?? user.licenseType)
+    : null;
+
+  // Label shown in the compact "רחפן" stat — brand prefix trimmed so it fits nicely.
+  const primaryDroneLabel = activeDrone
+    ? (shortDroneModel(`${activeDrone.manufacturer} ${activeDrone.model}`) || activeDrone.name)
+    : null;
+
   return (
-    <View style={styles.container}>
+    <View style={styles.root}>
       <OnboardingOverlay visible={!hasSeenOnboarding} onDone={markOnboardingSeen} />
-      <TouchableOpacity
-        style={styles.profileBtn}
-        onPress={() => router.push('/(tabs)/profile')}
-        activeOpacity={0.7}
+
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator={false}
       >
-        <Feather name="user" size={20} color={colors.graphiteMid} />
-      </TouchableOpacity>
+        {/* ── Header ──────────────────────────────────────────────────── */}
+        <View style={styles.header}>
+          <Image
+            source={require('../../assets/app logo.png')}
+            style={styles.logo}
+            resizeMode="contain"
+          />
+          <TouchableOpacity
+            style={styles.profileBtn}
+            onPress={() => router.push('/(tabs)/profile')}
+            activeOpacity={0.7}
+          >
+            <Feather name="user" size={20} color={colors.graphiteMid} />
+          </TouchableOpacity>
+        </View>
 
-      <View style={styles.hero}>
-        <Text style={styles.appName}>Above</Text>
-        <Text style={styles.tagline}>בדוק אם מותר לך לטוס, לפני כל המראה</Text>
-      </View>
+        {/* ── Greeting ─────────────────────────────────────────────────── */}
+        <View style={styles.greetingBlock}>
+          <Text style={styles.greeting}>
+            {greetingPrefix()}{user ? `, ${firstNameOf(user.name)}` : ''}
+          </Text>
+        </View>
 
-      <View style={styles.actions}>
-        <TouchableOpacity
-          style={styles.primaryBtn}
-          onPress={handleCheckNow}
-          disabled={loading}
-          activeOpacity={0.85}
-        >
-          {loading ? (
-            <ActivityIndicator color="#fff" size="small" />
-          ) : (
-            <>
-              <Feather name="navigation" size={22} color="#fff" />
-              <Text style={styles.primaryBtnText}>בדוק אם מותר לטוס עכשיו</Text>
-            </>
-          )}
-        </TouchableOpacity>
+        {/* ── Quick actions ────────────────────────────────────────────── */}
+        <View style={styles.actionsRow}>
+          <TouchableOpacity
+            style={[
+              styles.actionBtn,
+              styles.actionBtnPrimary,
+              !activeDrone && styles.actionBtnDisabled,
+            ]}
+            onPress={handleCheckNow}
+            disabled={checkLoading || !activeDrone}
+            activeOpacity={0.85}
+          >
+            {checkLoading ? (
+              <ActivityIndicator color="#fff" size="small" />
+            ) : (
+              <>
+                <Feather name="navigation" size={20} color="#fff" />
+                <Text style={styles.actionBtnPrimaryText}>בדוק עכשיו</Text>
+              </>
+            )}
+          </TouchableOpacity>
 
-        <TouchableOpacity
-          style={styles.secondaryBtn}
-          onPress={() => router.push('/(tabs)/planning')}
-          activeOpacity={0.85}
-        >
-          <Feather name="calendar" size={22} color={colors.navy} />
-          <Text style={styles.secondaryBtnText}>תכנן טיסה מראש</Text>
-        </TouchableOpacity>
-      </View>
+          <TouchableOpacity
+            style={[styles.actionBtn, styles.actionBtnSecondary]}
+            onPress={() => router.push('/(tabs)/planning')}
+            activeOpacity={0.85}
+          >
+            <Feather name="calendar" size={20} color={colors.navy} />
+            <Text style={styles.actionBtnSecondaryText}>תכנן טיסה</Text>
+          </TouchableOpacity>
+        </View>
 
-      {error && (
-        <>
-          <View style={needsSettings ? styles.errorBox : styles.infoBox}>
-            <Feather name="map-pin" size={15} color={needsSettings ? colors.unsafe : colors.skyBlue} />
-            <View style={{ flex: 1, gap: 6 }}>
-              <Text style={needsSettings ? styles.errorText : styles.infoText}>{error}</Text>
+        {!activeDrone && (
+          <Text style={styles.checkDisabledHint}>יש להוסיף רחפן לפני ביצוע הבדיקה</Text>
+        )}
+
+        {/* ── Location error ───────────────────────────────────────────── */}
+        {checkError && (
+          <View style={[styles.errorBox, needsSettings && styles.errorBoxDanger]}>
+            <Feather name="map-pin" size={14} color={needsSettings ? colors.unsafe : colors.skyBlue} />
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={[styles.errorText, needsSettings && styles.errorTextDanger]}>
+                {checkError}
+              </Text>
               {needsSettings && (
                 <TouchableOpacity onPress={() => Linking.openSettings()}>
-                  <Text style={styles.errorSettingsLink}>פתח הגדרות ←</Text>
+                  <Text style={styles.settingsLink}>פתח הגדרות ←</Text>
                 </TouchableOpacity>
               )}
             </View>
           </View>
-          <TouchableOpacity
-            style={styles.manualAreaBtn}
-            onPress={() => router.push('/(tabs)/planning')}
-            activeOpacity={0.85}
-          >
-            <Feather name="map" size={18} color={colors.graphite} />
-            <Text style={styles.manualAreaBtnText}>בחר אזור ידנית</Text>
+        )}
+
+        {/* ── Personal profile card (drone shown inline, as before) ─────── */}
+        {user && (
+          <View style={styles.profileCard}>
+            <View style={styles.profileCardHeader}>
+              <Feather name="user" size={15} color={colors.navy} />
+              <View style={styles.profileNameRow}>
+                <Text style={styles.profileCardTitle}>
+                  {user.name?.trim() || 'שם המשתמש'}
+                </Text>
+                <View style={styles.profileBadge}>
+                  <Text style={styles.profileBadgeText}>{pilotBadgeLabel(totalFlightsCount)}</Text>
+                </View>
+              </View>
+            </View>
+            <View style={styles.profileCardRow}>
+              {licenseLabel && (
+                <View style={styles.profileStat}>
+                  <Feather name="award" size={14} color={colors.graphiteLight} />
+                  <View style={styles.profileStatTextCol}>
+                    <Text style={styles.profileStatLabel}>רישיון</Text>
+                    <Text
+                      style={styles.profileStatValue}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.85}
+                    >
+                      {shortLicenseLabel(licenseLabel)}
+                    </Text>
+                  </View>
+                </View>
+              )}
+              {primaryDroneLabel && (
+                <View style={styles.profileStat}>
+                  <Feather name="radio" size={14} color={colors.graphiteLight} />
+                  <View style={styles.profileStatTextCol}>
+                    <Text style={styles.profileStatLabel}>רחפן</Text>
+                    <Text
+                      style={styles.profileStatValue}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.85}
+                    >
+                      {primaryDroneLabel}
+                    </Text>
+                  </View>
+                </View>
+              )}
+              <View style={styles.profileStat}>
+                <Feather name="check-circle" size={14} color={colors.graphiteLight} />
+                <View>
+                  <Text style={styles.profileStatLabel}>סה״כ בדיקות</Text>
+                  <Text style={styles.profileStatValue}>{totalFlightsCount}</Text>
+                </View>
+              </View>
+            </View>
+
+            {/* Drone actions / empty-state — kept inside the same card */}
+            <View style={styles.droneActions}>
+              {activeDrone ? (
+                <>
+                  <TouchableOpacity
+                    style={styles.droneActionBtn}
+                    onPress={() => router.push('/drone/manage')}
+                    activeOpacity={0.7}
+                  >
+                    <Feather name="repeat" size={14} color={colors.skyBlue} />
+                    <Text style={styles.droneActionText}>החלפת רחפן</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.droneActionBtn}
+                    onPress={() => router.push('/drone/new')}
+                    activeOpacity={0.7}
+                  >
+                    <Feather name="plus" size={14} color={colors.skyBlue} />
+                    <Text style={styles.droneActionText}>הוספת רחפן</Text>
+                  </TouchableOpacity>
+                </>
+              ) : (
+                <>
+                  <Text style={styles.noDroneText}>עדיין לא נוסף רחפן</Text>
+                  <TouchableOpacity
+                    style={styles.droneActionBtn}
+                    onPress={() => router.push('/drone/new')}
+                    activeOpacity={0.7}
+                  >
+                    <Feather name="plus" size={14} color={colors.skyBlue} />
+                    <Text style={styles.droneActionText}>הוספת רחפן</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+            </View>
+          </View>
+        )}
+
+        {/* ── Recent flights ───────────────────────────────────────────── */}
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>בדיקות אחרונות</Text>
+          <TouchableOpacity onPress={() => router.push('/(tabs)/log')} activeOpacity={0.7}>
+            <Text style={styles.seeAll}>כל הבדיקות</Text>
           </TouchableOpacity>
-        </>
-      )}
+        </View>
+
+        {flightsLoading ? (
+          <View style={styles.flightsPlaceholder}>
+            <ActivityIndicator size="small" color={colors.graphiteLight} />
+          </View>
+        ) : flights.length === 0 ? (
+          <View style={styles.emptyFlights}>
+            <Feather name="clock" size={28} color={colors.graphiteLight} />
+            <Text style={styles.emptyFlightsText}>עדיין אין בדיקות שמורות</Text>
+            <Text style={styles.emptyFlightsHint}>בדיקות שתבצע יופיעו כאן</Text>
+          </View>
+        ) : (
+          <View style={styles.flightsList}>
+            {flights.map((item) => {
+              const riskKey = item.riskLevel ?? item.status;
+              const verdict = getVerdict(riskKey);
+              const name = item.name ?? item.locationName ?? 'מיקום לא ידוע';
+              const dateStr = item.flightDate ?? item.createdAt;
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  style={[styles.flightCard, { borderLeftColor: verdict.color }]}
+                  onPress={() => router.push(`/flight/${item.id}`)}
+                  activeOpacity={0.9}
+                >
+                  <View style={styles.flightCardLeft}>
+                    <View style={styles.verdictRow}>
+                      <Feather name={verdict.icon as any} size={14} color={verdict.color} />
+                      <Text style={[styles.verdictLabel, { color: verdict.color }]}>
+                        {verdict.label}
+                      </Text>
+                    </View>
+                    <Text style={styles.flightName} numberOfLines={1}>{name}</Text>
+                    <Text style={styles.flightDate}>{formatDateShort(dateStr)}</Text>
+                  </View>
+                  <Feather name="chevron-left" size={16} color={colors.graphiteLight} />
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
+      </ScrollView>
+
+      {/* ── Success toast ────────────────────────────────────────────────── */}
+      <Animated.View
+        pointerEvents="none"
+        style={[styles.toast, { opacity: toastOpacity }]}
+      >
+        <Feather name="check-circle" size={16} color="#fff" />
+        <Text style={styles.toastText}>הרחפן נוסף בהצלחה</Text>
+      </Animated.View>
     </View>
   );
 }
 
+// ── Styles ────────────────────────────────────────────────────────────────────
+
 const styles = StyleSheet.create({
-  container:         { flex: 1, backgroundColor: colors.bg, paddingTop: TOP_PAD, paddingHorizontal: 24, justifyContent: 'center' },
-  profileBtn:        { position: 'absolute', top: TOP_PAD + 12, right: 24, width: 38, height: 38, borderRadius: 19, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
-  hero:              { alignItems: 'center', marginBottom: 56 },
-  appName:           { ...type.title1, color: colors.graphite, marginBottom: 10 },
-  tagline:           { ...type.subhead, color: colors.graphiteLight, textAlign: 'center' },
-  actions:           { gap: 14 },
-  primaryBtn:        { backgroundColor: colors.navy, paddingVertical: 22, borderRadius: 20, alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 12 },
-  primaryBtnText:    { ...type.headline, color: '#fff', fontSize: 18 },
-  secondaryBtn:      { backgroundColor: colors.surface, paddingVertical: 22, borderRadius: 20, alignItems: 'center', flexDirection: 'row', justifyContent: 'center', gap: 12, borderWidth: 1.5, borderColor: colors.border },
-  secondaryBtnText:  { ...type.headline, color: colors.navy, fontSize: 18 },
-  errorBox:          { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 20, backgroundColor: colors.unsafeLight, padding: 12, borderRadius: 12 },
-  errorText:         { ...type.footnote, color: colors.unsafe },
-  errorSettingsLink: { ...type.footnote, color: colors.unsafe, fontFamily: 'DMSans_700Bold', textDecorationLine: 'underline' },
-  infoBox:           { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 20, backgroundColor: colors.skyBlueLight, padding: 12, borderRadius: 12 },
-  infoText:          { ...type.footnote, color: colors.skyBlueDark },
-  manualAreaBtn:     { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, marginTop: 12, paddingVertical: 14, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1.5, borderColor: colors.border },
-  manualAreaBtnText: { ...type.headline, color: colors.graphite, fontSize: 16 },
+  root: { flex: 1, backgroundColor: colors.bg },
+  scroll: { paddingTop: TOP_PAD + 12, paddingHorizontal: 20, paddingBottom: 40 },
+
+  // Header
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 },
+  logo: { height: 44, width: 120 },
+  profileBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, alignItems: 'center', justifyContent: 'center' },
+
+  // Greeting
+  greetingBlock: { marginBottom: 20 },
+  greeting: { ...type.title2, color: colors.graphite, textAlign: 'right' },
+
+  // Quick actions
+  actionsRow: { flexDirection: 'row', gap: 12, marginBottom: 16 },
+  actionBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 16, borderRadius: 16 },
+  actionBtnPrimary: { backgroundColor: colors.navy },
+  actionBtnPrimaryText: { ...type.headline, color: '#fff', fontSize: 15, textAlign: 'right' },
+  actionBtnSecondary: { backgroundColor: colors.surface, borderWidth: 1.5, borderColor: colors.border },
+  actionBtnSecondaryText: { ...type.headline, color: colors.navy, fontSize: 15, textAlign: 'right' },
+  actionBtnDisabled: { backgroundColor: colors.graphiteLight, shadowOpacity: 0, elevation: 0 },
+  checkDisabledHint: { ...type.footnote, color: colors.graphiteMid, textAlign: 'right', marginBottom: 16, marginTop: -4 },
+
+  // Error
+  errorBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginBottom: 16, backgroundColor: colors.skyBlueLight, padding: 12, borderRadius: 12 },
+  errorBoxDanger: { backgroundColor: colors.unsafeLight },
+  errorText: { ...type.footnote, color: colors.skyBlueDark, flex: 1, textAlign: 'right' },
+  errorTextDanger: { color: colors.unsafe },
+  settingsLink: { ...type.footnote, color: colors.unsafe, fontFamily: 'DMSans_700Bold', textDecorationLine: 'underline', textAlign: 'right' },
+
+  // Profile card
+  profileCard: { backgroundColor: colors.surface, borderRadius: 18, padding: 16, marginBottom: 24, borderWidth: 1, borderColor: colors.border, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 6, elevation: 2 },
+  profileCardHeader: { flexDirection: 'row-reverse', alignItems: 'center', gap: 8, marginBottom: 14 },
+  profileNameRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 8, flex: 1 },
+  profileCardTitle: { ...type.subhead, color: colors.navy, textAlign: 'right' },
+  profileBadge: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 8, backgroundColor: colors.skyBlueLight, borderWidth: 1, borderColor: '#BAE6FD', alignItems: 'center', justifyContent: 'center' },
+  profileBadgeText: { fontFamily: 'DMSans_500Medium', fontSize: 10, color: colors.navyMid, lineHeight: 14 },
+  profileCardRow: { flexDirection: 'row-reverse', gap: 12 },
+  profileStat: { flex: 1, minWidth: 0, flexDirection: 'row-reverse', alignItems: 'flex-start', gap: 8 },
+  profileStatTextCol: { flex: 1, minWidth: 0 },
+  profileStatLabel: { ...type.caption1, color: colors.graphiteLight, marginBottom: 1, textAlign: 'right' },
+  profileStatValue: { ...type.subhead, color: colors.graphite, textAlign: 'right' },
+
+  // Drone actions — compact row inside the profile card
+  droneActions:    { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'flex-start', gap: 20, marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.border },
+  droneActionBtn:  { flexDirection: 'row-reverse', alignItems: 'center', gap: 5 },
+  droneActionText: { ...type.footnote, color: colors.skyBlue, fontFamily: 'DMSans_700Bold' },
+  noDroneText:     { ...type.footnote, color: colors.graphiteMid, textAlign: 'right', flex: 1 },
+
+  // Success toast
+  toast:     { position: 'absolute', bottom: 28, alignSelf: 'center', flexDirection: 'row-reverse', alignItems: 'center', gap: 8, backgroundColor: colors.safe, paddingVertical: 12, paddingHorizontal: 18, borderRadius: 999, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 10, elevation: 6 },
+  toastText: { ...type.subhead, color: '#fff', fontFamily: 'DMSans_700Bold' },
+
+  // Section header
+  sectionHeader: { flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+  sectionTitle: { ...type.headline, color: colors.graphite, textAlign: 'right' },
+  seeAll: { ...type.footnote, color: colors.skyBlue },
+
+  // Flights
+  flightsPlaceholder: { alignItems: 'center', paddingVertical: 32 },
+  emptyFlights: { alignItems: 'center', backgroundColor: colors.surface, borderRadius: 18, paddingVertical: 32, gap: 8, borderWidth: 1, borderColor: colors.border },
+  emptyFlightsText: { ...type.subhead, color: colors.graphiteMid, textAlign: 'right' },
+  emptyFlightsHint: { ...type.footnote, color: colors.graphiteLight, textAlign: 'right' },
+  flightsList: { gap: 10 },
+
+  flightCard: { backgroundColor: colors.surface, borderRadius: 16, borderLeftWidth: 4, paddingVertical: 14, paddingRight: 16, paddingLeft: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 5, elevation: 2 },
+  flightCardLeft: { flex: 1, gap: 3 },
+  verdictRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 5, marginBottom: 2 },
+  verdictLabel: { fontFamily: 'DMSans_700Bold', fontSize: 13, textAlign: 'right' },
+  flightName: { ...type.subhead, color: colors.graphite, textAlign: 'right' },
+  flightDate: { ...type.caption1, color: colors.graphiteLight, textAlign: 'right' },
 });

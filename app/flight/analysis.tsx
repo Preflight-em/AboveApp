@@ -1,15 +1,29 @@
 /**
- * Analysis screen — runs the flight risk-check pipeline.
+ * Analysis screen — runs the flight check pipeline and shows a live, per-condition
+ * intermediate state before navigating to the full result.
  *
- * Orchestration only: fetches weather + airspace data, translates raw
- * responses into a RiskEvaluatorInput, calls evaluate(), and stores the
- * resulting FlightCheckResult.
+ * Flow:
+ *   1. Validate the selected center (set upstream from device GPS for "בדוק עכשיו",
+ *      or from the map for the planning flow).
+ *   2. Render every condition (wind, gusts, rain, cloud, visibility, temperature,
+ *      regional restrictions) in a `loading` state.
+ *   3. Fetch weather → update the weather rows. Fetch airspace → update the
+ *      regional row. Each condition resolves independently.
+ *   4. Compute the overall verdict (strictest of the airspace risk and the
+ *      weather conditions) and navigate to /flight/summary.
  *
- * Fail-open: individual API failures set the relevant input fields to null
- * (partial data) rather than aborting the entire check.
+ * Threshold ownership:
+ *   - Airspace decision: services/riskEvaluator.ts (unchanged).
+ *   - Per-condition status + overall combination: services/conditionChecks.ts.
+ *
+ * Fail-open for individual API calls (failure → null data, condition becomes
+ * `error` / "לא ניתן לבדוק"), but an essential condition that could not be
+ * checked prevents a full green approval (see conditionsToLevel).
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Platform, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator, Animated, Platform, ScrollView, StyleSheet, Text, View,
+} from 'react-native';
 import { router } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import colors from '@/constants/colors';
@@ -17,23 +31,31 @@ import api, { ApiError } from '@/services/api';
 import { useFlightStore } from '@/stores/flightStore';
 import { useUserStore } from '@/stores/userStore';
 import type { AirspaceCategory, FlightCheckResult } from '@/types/flight';
-import type { RiskEvaluatorInput } from '@/types/risk';
+import type { FlightRiskResult, RiskEvaluatorInput } from '@/types/risk';
 import { evaluate } from '@/services/riskEvaluator';
+import {
+  combineLevels,
+  conditionsToLevel,
+  evaluateRegionalCondition,
+  evaluateWeatherConditions,
+  initialConditions,
+  type ConditionResult,
+  type ConditionStatus,
+  type OverallLevel,
+} from '@/services/conditionChecks';
 
 const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
-
-const STEPS = [
-  { label: 'בודק תנאי מזג אוויר',      icon: 'cloud'        as const },
-  { label: 'סורק מגבלות מרחב אווירי',  icon: 'shield'       as const },
-  { label: 'מחשב מגבלות גובה',         icon: 'trending-up'  as const },
-  { label: 'מעריך רמת סיכון',           icon: 'sliders'      as const },
-];
-
-type StepStatus = 'pending' | 'active' | 'done';
+const NO_RISK_REASON = 'לא זוהו גורמי סיכון משמעותיים';
 
 function delay(ms: number) { return new Promise<void>((r) => setTimeout(r, ms)); }
 
-// ── Input assembly ────────────────────────────────────────────────────────────
+/** Replace rows whose key matches an update, preserving order. */
+function replaceRows(prev: ConditionResult[], updates: ConditionResult[]): ConditionResult[] {
+  const byKey = new Map(updates.map((u) => [u.key, u]));
+  return prev.map((r) => byKey.get(r.key) ?? r);
+}
+
+// ── Input assembly (unchanged business logic) ──────────────────────────────────
 
 /** Derive the worst-case airspace category from raw backend data. */
 function classifyAirspace(d: Record<string, any>): AirspaceCategory {
@@ -65,23 +87,11 @@ function classifyAirspace(d: Record<string, any>): AirspaceCategory {
 /**
  * Translate raw API responses into the canonical RiskEvaluatorInput shape,
  * and surface the computed airspace category for use in the result object.
- *
- * Returns both values together so classifyAirspace() runs exactly once.
- *
- * Mapping notes:
- * - distanceToAirportRunway: uses nearestAirportKm (best available proxy)
- * - isRestrictedArea: true if airspace category is anything other than OPEN
- * - airspaceCategory: the actual classification — passed into FlightCheckResult
- *   to drive the ZoneBadge; never inferred from risk level
- * - notamActive: always null — no real NOTAM integration yet
- * - Scoring fields (military, emergency, persons, infrastructure, populated):
- *   all null — no data sources available yet; system runs partial
  */
 function assembleRiskInput(
   airspaceData: Record<string, any> | null,
 ): { riskInput: RiskEvaluatorInput; airspaceCategory: AirspaceCategory | null } {
   if (!airspaceData) {
-    // Airspace fetch failed entirely — all airspace-derived fields are null
     return {
       riskInput: {
         distanceToAirportRunway:           null,
@@ -105,25 +115,51 @@ function assembleRiskInput(
         typeof airspaceData.nearestAirportKm === 'number'
           ? airspaceData.nearestAirportKm
           : null,
-      // Scoring fields: no data sources connected yet
       distanceToMilitaryInfrastructure:  null,
       distanceToEmergencyInfrastructure: null,
       distanceToNearestPerson:           null,
       distanceToInfrastructure:          null,
       isRestrictedArea: category !== 'OPEN',
       isPopulatedArea:  null,
-      // NOTAM: no real integration — null signals "unavailable" to the evaluator
       notamActive: null,
     },
     airspaceCategory: category,
   };
 }
 
+// ── Status presentation ─────────────────────────────────────────────────────────
+
+function statusColors(status: ConditionStatus): { color: string; bg: string } {
+  switch (status) {
+    case 'suitable':   return { color: colors.safe,          bg: colors.safeLight };
+    case 'caution':    return { color: colors.caution,       bg: colors.cautionLight };
+    case 'unsuitable': return { color: colors.unsafe,        bg: colors.unsafeLight };
+    case 'error':      return { color: colors.graphiteMid,   bg: colors.surfaceElevated };
+    case 'loading':    return { color: colors.graphiteLight, bg: colors.surfaceElevated };
+  }
+}
+
+function statusIcon(status: ConditionStatus): string {
+  switch (status) {
+    case 'suitable':   return 'check-circle';
+    case 'caution':    return 'alert-triangle';
+    case 'unsuitable': return 'x-circle';
+    case 'error':      return 'help-circle';
+    case 'loading':    return 'loader';
+  }
+}
+
+const OVERALL_META: Record<OverallLevel, { label: string; icon: string; color: string; bg: string }> = {
+  green:  { label: 'התנאים מתאימים לטיסה', icon: 'check-circle',   color: colors.safe,    bg: colors.safeLight },
+  yellow: { label: 'דורש זהירות',          icon: 'alert-triangle', color: colors.caution, bg: colors.cautionLight },
+  red:    { label: 'לא מתאים לטיסה',        icon: 'x-circle',       color: colors.unsafe,  bg: colors.unsafeLight },
+};
+
 // ── Screen ────────────────────────────────────────────────────────────────────
 
 export default function AnalysisScreen() {
-  const center    = useFlightStore((s) => s.center);
-  const radius    = useFlightStore((s) => s.radius);
+  const center       = useFlightStore((s) => s.center);
+  const radius       = useFlightStore((s) => s.radius);
   const selectedDate = useFlightStore((s) => s.selectedDate ?? new Date());
   const selectedHour = useFlightStore((s) => s.selectedHour ?? new Date().getHours());
   const setCurrentAnalysis = useFlightStore((s) => s.setCurrentAnalysis);
@@ -131,29 +167,17 @@ export default function AnalysisScreen() {
   const licenseType     = useUserStore((s) => s.user?.licenseType ?? '');
   const licenseAltLimit = licenseType === 'מסחרי' ? 100 : 50;
 
-  const [stepStatuses, setStepStatuses] = useState<StepStatus[]>(
-    STEPS.map((_, i) => (i === 0 ? 'active' : 'pending'))
-  );
-  const [error, setError] = useState<string | null>(null);
+  const [conditions, setConditions] = useState<ConditionResult[]>(initialConditions);
+  const [overall, setOverall]       = useState<OverallLevel | null>(null);
+  const [error, setError]           = useState<string | null>(null);
 
-  const native       = Platform.OS !== 'web';
-  const progressAnim = useRef(new Animated.Value(0)).current;
-  const fadeAnim     = useRef(new Animated.Value(0)).current;
+  const native   = Platform.OS !== 'web';
+  const fadeAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     Animated.timing(fadeAnim, { toValue: 1, duration: 300, useNativeDriver: native }).start();
     runAnalysis();
-  }, []);
-
-  function advanceStep(stepIndex: number, fraction: number) {
-    setStepStatuses((prev) => {
-      const next = [...prev] as StepStatus[];
-      for (let i = 0; i < stepIndex; i++) next[i] = 'done';
-      if (stepIndex < next.length) next[stepIndex] = 'active';
-      return next;
-    });
-    Animated.timing(progressAnim, { toValue: fraction, duration: 400, useNativeDriver: false }).start();
-  }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function runAnalysis() {
     try {
@@ -165,13 +189,8 @@ export default function AnalysisScreen() {
       const centerLat = center.latitude;
       const centerLon = center.longitude;
 
-      console.log('[Analysis] ▶ runAnalysis start');
-      console.log('[Analysis] center:', centerLat, centerLon, '| radius:', radius);
-      console.log('[Analysis] selectedDate:', selectedDate.toISOString(), '| selectedHour:', selectedHour);
-
-      // Step 1: Weather (current or forecast) — failure → null data, continue
-      advanceStep(0, 0.15);
-      const today    = new Date();
+      // ── Weather (current or forecast) — failure → null data, conditions become error
+      const today = new Date();
       const isFuture =
         selectedDate.toDateString() !== today.toDateString() &&
         selectedDate.getTime() > today.getTime();
@@ -185,43 +204,58 @@ export default function AnalysisScreen() {
       ).catch(() => ({ data: null, error: null }));
 
       const weatherData = weatherRes.data ?? null;
-      console.log('[Analysis] weatherData:', weatherData ? 'ok' : 'null (partial)');
-      await delay(400);
+      const weatherAvailable = weatherData !== null;
 
-      // Step 2: Airspace — failure → null data, continue (partial)
-      advanceStep(1, 0.45);
+      const weatherRows = evaluateWeatherConditions({
+        available:   weatherAvailable,
+        windSpeed:   weatherData?.windSpeed   ?? null,
+        visibility:  weatherData?.visibility  ?? null,
+        temperature: weatherData?.temperature ?? null,
+        condition:   weatherData?.condition   ?? null,
+      });
+      setConditions((prev) => replaceRows(prev, weatherRows));
+      await delay(500);
+
+      // ── Airspace — failure → null data (regional condition becomes error)
       const airspaceRes = await api
         .get<any>(`/airspace/check?lat=${centerLat}&lon=${centerLon}&altitude=100&radius=${radius}`)
         .catch(() => ({ data: null, error: null }));
 
       const airspaceData = airspaceRes.data ?? null;
-      console.log('[Analysis] airspaceData:', airspaceData ? 'ok' : 'null (partial)');
-      await delay(400);
 
-      // Step 3: Altitude limits
-      advanceStep(2, 0.70);
+      // Altitude limit + airspace risk (unchanged engine)
       const maxAlt = Math.min(
         airspaceData?.maxPermittedAltitude ?? licenseAltLimit,
         licenseAltLimit,
       );
-      await delay(500);
-
-      // Step 4: Risk evaluation
-      advanceStep(3, 0.90);
-
       const { riskInput, airspaceCategory } = assembleRiskInput(airspaceData);
       const risk = evaluate(riskInput);
 
-      console.log('[Analysis] risk.kind:', risk.kind, '| risk.level:', risk.level);
-      console.log('[Analysis] risk.dataCompleteness:', risk.dataCompleteness);
+      const regionalRow = evaluateRegionalCondition(airspaceCategory, risk);
+      setConditions((prev) => replaceRows(prev, [regionalRow]));
+      await delay(500);
+
+      // ── Overall verdict: strictest of airspace risk and weather conditions ──
+      const weatherLevel = conditionsToLevel(weatherRows);
+      const finalLevel   = combineLevels(risk.level, weatherLevel);
+
+      // Merge weather reasons into the risk reasons so the summary explains the
+      // combined verdict. Drop the neutral "no risk" placeholder if real reasons exist.
+      const weatherReasons = weatherRows.filter((c) => c.reason).map((c) => c.reason!);
+      const baseReasons    = risk.reasons.filter((r) => r !== NO_RISK_REASON);
+      let mergedReasons    = [...baseReasons, ...weatherReasons];
+      if (mergedReasons.length === 0) mergedReasons = [NO_RISK_REASON];
+      mergedReasons = mergedReasons.slice(0, 4);
+
+      const combinedRisk = { ...risk, level: finalLevel, reasons: mergedReasons } as FlightRiskResult;
 
       // ── Flight params ─────────────────────────────────────────────────────
-      const areaM2        = Math.PI * radius * radius;
-      const estSeconds    = Math.max(180, Math.round(radius * 5));
+      const areaM2          = Math.PI * radius * radius;
+      const estSeconds      = Math.max(180, Math.round(radius * 5));
       const batteriesNeeded = Math.max(1, Math.ceil(estSeconds / 1200));
 
       const result: FlightCheckResult = {
-        risk,
+        risk: combinedRisk,
         airspaceCategory,
         weather: {
           windSpeed:        weatherData?.windSpeed     ?? 0,
@@ -231,7 +265,7 @@ export default function AnalysisScreen() {
           condition:        weatherData?.condition     ?? 'Clear',
           humidity:         weatherData?.humidity      ?? 50,
           locationName:     weatherData?.locationName  ?? '',
-          weatherAvailable: weatherData !== null,
+          weatherAvailable: weatherAvailable,
         },
         flightParams: {
           recommendedAltitude: maxAlt,
@@ -243,10 +277,8 @@ export default function AnalysisScreen() {
         radius,
       };
 
-      await delay(300);
-      setStepStatuses(STEPS.map(() => 'done'));
-      Animated.timing(progressAnim, { toValue: 1, duration: 300, useNativeDriver: false }).start();
-      await delay(500);
+      setOverall(finalLevel);
+      await delay(950); // let the user read the overall verdict before the full result
 
       setCurrentAnalysis(result);
       router.replace('/flight/summary');
@@ -257,28 +289,34 @@ export default function AnalysisScreen() {
     }
   }
 
-  const progressWidth = progressAnim.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] });
+  const overallMeta = overall ? OVERALL_META[overall] : null;
 
   return (
-    <Animated.View style={[styles.container, { opacity: fadeAnim, paddingTop: TOP_PAD + 40 }]}>
+    <Animated.View style={[styles.container, { opacity: fadeAnim, paddingTop: TOP_PAD + 28 }]}>
       <View style={styles.header}>
-        <Text style={styles.title}>בדיקת סיכון הטיסה</Text>
-        <Text style={styles.subtitle}>בודק תנאים ומגבלות באזור הנבחר</Text>
+        <Text style={styles.title}>בדיקת תנאי הטיסה</Text>
+        <Text style={styles.subtitle}>
+          {overall ? 'הבדיקה הושלמה' : 'בודק כל תנאי בנפרד עבור האזור הנבחר'}
+        </Text>
       </View>
 
-      <View style={styles.droneCircle}>
-        <Feather name="navigation" size={48} color={colors.skyBlue} />
-      </View>
+      {/* Overall verdict — appears once every condition has resolved */}
+      {overallMeta && (
+        <View style={[styles.overallBanner, { backgroundColor: overallMeta.bg, borderColor: overallMeta.color }]}>
+          <Feather name={overallMeta.icon as any} size={22} color={overallMeta.color} />
+          <Text style={[styles.overallText, { color: overallMeta.color }]}>{overallMeta.label}</Text>
+        </View>
+      )}
 
-      <View style={styles.progressTrack}>
-        <Animated.View style={[styles.progressFill, { width: progressWidth }]} />
-      </View>
-
-      <View style={styles.steps}>
-        {STEPS.map((step, index) => (
-          <StepRow key={index} step={step} status={stepStatuses[index]!} />
+      <ScrollView
+        style={styles.list}
+        contentContainerStyle={styles.listContent}
+        showsVerticalScrollIndicator={false}
+      >
+        {conditions.map((c) => (
+          <ConditionRow key={c.key} condition={c} />
         ))}
-      </View>
+      </ScrollView>
 
       {error && (
         <View style={styles.errorBox}>
@@ -290,40 +328,72 @@ export default function AnalysisScreen() {
   );
 }
 
-function StepRow({ step, status }: { step: typeof STEPS[0]; status: StepStatus }) {
-  const isDone   = status === 'done';
-  const isActive = status === 'active';
+function ConditionRow({ condition }: { condition: ConditionResult }) {
+  const { color, bg } = statusColors(condition.status);
+  const isLoading = condition.status === 'loading';
+
   return (
-    <View style={styles.stepRow}>
-      <View style={[styles.stepBubble, isDone && styles.bubbleDone, isActive && styles.bubbleActive]}>
-        {isDone
-          ? <Feather name="check" size={16} color="#fff" />
-          : <Feather name={step.icon} size={16} color={isActive ? '#fff' : colors.graphiteLight} />
-        }
+    <View style={styles.condRow}>
+      {/* Leading: condition-type icon, tinted by status (RTL: appears on the right) */}
+      <View style={[styles.condIconWrap, { backgroundColor: bg }]}>
+        {isLoading
+          ? <ActivityIndicator size="small" color={colors.graphiteLight} />
+          : <Feather name={condition.icon as any} size={18} color={color} />}
       </View>
-      <Text style={[styles.stepText, isDone && styles.textDone, isActive && styles.textActive]}>
-        {step.label}{isActive ? '...' : ''}
-      </Text>
+
+      {/* Middle: name + measured value */}
+      <View style={styles.condMid}>
+        <Text style={styles.condLabel} numberOfLines={1}>{condition.label}</Text>
+        {condition.value && (
+          <Text style={styles.condValue} numberOfLines={1}>{condition.value}</Text>
+        )}
+      </View>
+
+      {/* Trailing: status icon + verbal status (colour is never the only cue) */}
+      <View style={[styles.condStatusPill, { backgroundColor: bg }]}>
+        {isLoading
+          ? <ActivityIndicator size="small" color={color} />
+          : <Feather name={statusIcon(condition.status) as any} size={13} color={color} />}
+        <Text style={[styles.condStatusText, { color }]} numberOfLines={1}>
+          {condition.statusText}
+        </Text>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container:    { flex: 1, backgroundColor: colors.cloudWhite, paddingHorizontal: 28, paddingBottom: 40 },
-  header:       { alignItems: 'center', marginBottom: 36 },
-  title:        { fontFamily: 'DMSans_700Bold', fontSize: 24, color: colors.graphite, marginBottom: 8, textAlign: 'center' },
-  subtitle:     { fontFamily: 'DMSans_400Regular', fontSize: 15, color: colors.graphiteLight, textAlign: 'center' },
-  droneCircle:  { width: 110, height: 110, borderRadius: 55, backgroundColor: colors.skyBlueLight, alignItems: 'center', justifyContent: 'center', alignSelf: 'center', marginBottom: 36, borderWidth: 2, borderColor: 'rgba(14,165,233,0.25)' },
-  progressTrack:{ height: 6, backgroundColor: colors.border, borderRadius: 3, marginBottom: 36, overflow: 'hidden' },
-  progressFill: { height: '100%', backgroundColor: colors.skyBlue, borderRadius: 3 },
-  steps:        { gap: 22 },
-  stepRow:      { flexDirection: 'row', alignItems: 'center', gap: 16 },
-  stepBubble:   { width: 40, height: 40, borderRadius: 20, backgroundColor: colors.surfaceElevated, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.border },
-  bubbleDone:   { backgroundColor: colors.safe,    borderColor: colors.safe },
-  bubbleActive: { backgroundColor: colors.skyBlue, borderColor: colors.skyBlue },
-  stepText:     { fontFamily: 'DMSans_400Regular', fontSize: 15, color: colors.graphiteLight, flex: 1 },
-  textDone:     { color: colors.safe,    fontFamily: 'DMSans_700Bold' },
-  textActive:   { color: colors.graphite, fontFamily: 'DMSans_700Bold' },
-  errorBox:     { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.unsafeLight, padding: 14, borderRadius: 12, marginTop: 24 },
-  errorText:    { fontFamily: 'DMSans_400Regular', fontSize: 14, color: colors.unsafe, flex: 1 },
+  container: { flex: 1, backgroundColor: colors.cloudWhite, paddingHorizontal: 20, paddingBottom: 32 },
+
+  header:    { alignItems: 'center', marginBottom: 20 },
+  title:     { fontFamily: 'DMSans_700Bold', fontSize: 22, color: colors.graphite, marginBottom: 6, textAlign: 'center' },
+  subtitle:  { fontFamily: 'DMSans_400Regular', fontSize: 14, color: colors.graphiteLight, textAlign: 'center' },
+
+  overallBanner: {
+    flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 10,
+    borderRadius: 16, borderWidth: 1.5, paddingVertical: 16, paddingHorizontal: 18, marginBottom: 16,
+  },
+  overallText: { fontFamily: 'DMSans_700Bold', fontSize: 18, textAlign: 'center' },
+
+  list:        { flex: 1 },
+  listContent: { gap: 10, paddingBottom: 8 },
+
+  condRow: {
+    flexDirection: 'row-reverse', alignItems: 'center', gap: 12,
+    backgroundColor: '#FFFFFF', borderRadius: 14, padding: 12,
+    borderWidth: 1, borderColor: colors.border,
+    shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 1,
+  },
+  condIconWrap: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  condMid:      { flex: 1, minWidth: 0 },
+  condLabel:    { fontFamily: 'DMSans_700Bold', fontSize: 15, color: colors.graphite, textAlign: 'right' },
+  condValue:    { fontFamily: 'DMSans_400Regular', fontSize: 12, color: colors.graphiteLight, textAlign: 'right', marginTop: 2 },
+  condStatusPill: {
+    flexDirection: 'row-reverse', alignItems: 'center', gap: 5,
+    paddingHorizontal: 10, paddingVertical: 7, borderRadius: 10, flexShrink: 0,
+  },
+  condStatusText: { fontFamily: 'DMSans_500Medium', fontSize: 12 },
+
+  errorBox:  { flexDirection: 'row-reverse', alignItems: 'center', gap: 10, backgroundColor: colors.unsafeLight, padding: 14, borderRadius: 12, marginTop: 16 },
+  errorText: { fontFamily: 'DMSans_400Regular', fontSize: 14, color: colors.unsafe, flex: 1, textAlign: 'right' },
 });

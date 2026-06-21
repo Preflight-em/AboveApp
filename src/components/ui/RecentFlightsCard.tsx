@@ -14,7 +14,7 @@ export function RecentFlightsCard() {
 
   const load = async () => {
     try {
-      const res = await api.get('/flights/recent?limit=3');
+      const res = await api.get('/flights?recent=true&limit=3');
       if (res.error) {
         setLoadError(res.error.message);
         return;
