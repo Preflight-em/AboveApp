@@ -61,5 +61,38 @@ target 'PreflightHQ' do
       :mac_catalyst_enabled => false,
       :ccache_enabled => ccache_enabled?(podfile_properties),
     )
+
+    # Keep Expo and React Native build scripts working when the project path contains spaces.
+    installer.pods_project.targets.each do |target|
+      next unless target.name == 'EXConstants'
+
+      target.shell_script_build_phases.each do |phase|
+        next unless phase.name.include?('Generate app.config')
+
+        phase.shell_script = 'bash -l "$PODS_TARGET_SRCROOT/../scripts/get-app-config-ios.sh"'
+      end
+    end
+
+    react_native_bundle_command = <<~'SCRIPT'.strip
+      REACT_NATIVE_XCODE_SCRIPT="$("$NODE_BINARY" --print "require('path').dirname(require.resolve('react-native/package.json')) + '/scripts/react-native-xcode.sh'")"
+      "$REACT_NATIVE_XCODE_SCRIPT"
+    SCRIPT
+    unquoted_bundle_command = %q{`"$NODE_BINARY" --print "require('path').dirname(require.resolve('react-native/package.json')) + '/scripts/react-native-xcode.sh'"`}
+
+    installer.aggregate_targets.map(&:user_project).compact.uniq.each do |project|
+      project_changed = false
+
+      project.targets.each do |target|
+        target.shell_script_build_phases.each do |phase|
+          next unless phase.name == 'Bundle React Native code and images'
+          next unless phase.shell_script.include?(unquoted_bundle_command)
+
+          phase.shell_script = phase.shell_script.sub(unquoted_bundle_command, react_native_bundle_command)
+          project_changed = true
+        end
+      end
+
+      project.save if project_changed
+    end
   end
 end
