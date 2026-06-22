@@ -87,7 +87,7 @@ export default function FlightDetailScreen() {
     setLoading(true);
     setError(null);
 
-    const res = await api.get(`/flights/detail/${id}`);
+    const res = await api.get(`/flights?detailId=${id}`);
 
     if (res.error) {
       setError(res.error.message);
@@ -101,7 +101,7 @@ export default function FlightDetailScreen() {
   };
 
   const handleRename = async (newName: string) => {
-    const res = await api.patch(`/flights/${id}/rename`, { name: newName });
+    const res = await api.patch('/flights', { id, action: 'rename', name: newName });
     if (res.error) {
       alert(res.error.message);
       console.error('[FlightDetail] Rename', res.error);
@@ -118,7 +118,7 @@ export default function FlightDetailScreen() {
         text: 'מחק',
         style: 'destructive',
         onPress: async () => {
-          const res = await api.delete(`/flights/${id}`);
+          const res = await api.delete(`/flights?id=${id}`);
           if (res.error) {
             alert(res.error.message);
             console.error('[HistoryDetail] Delete', res.error);

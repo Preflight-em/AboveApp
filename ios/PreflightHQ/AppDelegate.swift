@@ -2,6 +2,11 @@ internal import Expo
 import React
 import ReactAppDependencyProvider
 
+// @generated begin react-native-maps-import - expo prebuild (DO NOT MODIFY) sync-bee50fec513f89284e0fa3f5d935afdde33af98f
+#if canImport(GoogleMaps)
+import GoogleMaps
+#endif
+// @generated end react-native-maps-import
 @main
 class AppDelegate: ExpoAppDelegate {
   var window: UIWindow?
@@ -28,6 +33,11 @@ class AppDelegate: ExpoAppDelegate {
       launchOptions: launchOptions)
 #endif
 
+// @generated begin react-native-maps-init - expo prebuild (DO NOT MODIFY) sync-1dabdc74b701d8d3d4bc890de7d91ac102b330f8
+#if canImport(GoogleMaps)
+GMSServices.provideAPIKey("AIzaSyBiaGfTeeK37gCohYqCbHdv0hAjBa6gvH4")
+#endif
+// @generated end react-native-maps-init
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 

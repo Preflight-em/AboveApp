@@ -13,7 +13,11 @@
       "Bash(find /Users/orenbont/Preflight-hq -name *.ts -path */functions/*)",
       "Bash(npx supabase:*)",
       "Bash(wc -l /Users/orenbont/Preflight-hq/src/**/*.ts /Users/orenbont/Preflight-hq/src/**/*.tsx /Users/orenbont/Preflight-hq/app/**/*.tsx)",
-      "Bash(grep -n \"return null\\\\|return {}\\\\|return \\\\[\\\\]\" /Users/orenbont/Preflight-hq/src/**/*.tsx /Users/orenbont/Preflight-hq/app/**/*.tsx)"
+      "Bash(grep -n \"return null\\\\|return {}\\\\|return \\\\[\\\\]\" /Users/orenbont/Preflight-hq/src/**/*.tsx /Users/orenbont/Preflight-hq/app/**/*.tsx)",
+      "Bash(pod install *)",
+      "Bash(grep -r \"flight\\\\|log\\\\|history\\\\|recent\" /Users/orenbont/Preflight-hq --include=\"*.ts\" --include=\"*.tsx\" ! -path \"*/node_modules/*\" ! -path \"*/.expo/*\" ! -path \"*/.git/*\" -l)",
+      "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); deps={**d.get\\('dependencies',{}\\), **d.get\\('devDependencies',{}\\)}; [print\\(k,v\\) for k,v in deps.items\\(\\) if any\\(x in k for x in ['auth','google','supabase','expo-web','crypto']\\)]\")",
+      "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); [print\\(k,v\\) for k,v in {**d.get\\('dependencies',{}\\),**d.get\\('devDependencies',{}\\)}.items\\(\\)]\")"
     ],
     "additionalDirectories": [
       "/Users/orenbont/Preflight-hq/app/flight"

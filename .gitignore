@@ -1,5 +1,24 @@
 node_modules
 
+# Expo and build output
+.expo/
+dist/
+web-build/
+*.log
+
+# Native build output
+android/.gradle/
+android/app/build/
+ios/build/
+
+# Local IDE and OS files
+.idea/
+.vscode/
+.DS_Store
+
+# Local Supabase CLI state
+supabase/.temp/
+
 # Environment files — never commit credentials
 .env*
 

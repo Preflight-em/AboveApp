@@ -28,12 +28,14 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>preflight</string>
-				<string>com.anonymous.preflight-hq</string>
+				<string>com.above.app</string>
 			</array>
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>GMSApiKey</key>
+	<string>AIzaSyBiaGfTeeK37gCohYqCbHdv0hAjBa6gvH4</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>12.0</string>
 	<key>LSRequiresIPhoneOS</key>

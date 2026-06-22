@@ -89,7 +89,7 @@ function formatDateHebrew(dateStr: string): string {
  */
 function getTimeContext(item: any): string {
   if (getEntryType(item) === 'planned' && item.flightDate) {
-    return `לטיסה: ${formatDateHebrew(item.flightDate)}`;
+    return `נבדק עבור: ${formatDateHebrew(item.flightDate)}`;
   }
   return `נבדק: ${formatDateHebrew(item.createdAt)}`;
 }
@@ -167,7 +167,7 @@ export default function LogScreen() {
     if (!user) return;
     setError(null);
     setLoading(true);
-    const res = await api.get<unknown[]>(`/flights/user/${user.id}`);
+    const res = await api.get<unknown[]>(`/flights?userId=${user.id}`);
     if (res.error) {
       setError(res.error.message);
       console.error('[History]', res.error);

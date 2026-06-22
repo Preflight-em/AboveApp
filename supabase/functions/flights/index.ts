@@ -1,25 +1,30 @@
 /**
  * flights — Edge Function
  *
+ * All routing uses query params or request body instead of URL sub-paths.
+ * Supabase normalizes req.url to the base function URL (no sub-path), so
+ * path-based routing is unreliable. See users/index.ts for the same pattern.
+ *
  * Routes:
- *   POST   /flights                  → save a new flight check result
- *   GET    /flights/user/:userId     → all flights for a user (newest first)
- *   GET    /flights/recent?limit=N   → most recent flights across all users
- *   GET    /flights/detail/:id       → single flight detail
- *   PATCH  /flights/:id/rename       → rename a flight
- *   DELETE /flights/:id              → delete a flight
+ *   POST   /flights                               → save a new flight check result
+ *   GET    /flights?userId=:id                    → all flights for a user (newest first)
+ *   GET    /flights?recent=true[&limit=N]         → most recent flights across all users
+ *   GET    /flights?detailId=:id                  → single flight detail
+ *   PATCH  /flights  body:{id,action:"rename",name} → rename a flight
+ *   DELETE /flights?id=:id                        → delete a flight
  *
  * Response fields are returned in both camelCase (log.tsx) and snake_case
  * (RecentFlightsCard.tsx) so both screens work without frontend changes.
  */
 
+
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { CORS, json, subPath } from "../_shared/cors.ts";
+import { CORS, json } from "../_shared/cors.ts";
 
 function getAdmin() {
   return createClient(
-    Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    process.env.SUPABASE_URL,
+    process.env.SUPABASE_SERVICE_ROLE_KEY,
     { auth: { persistSession: false } },
   );
 }
@@ -52,12 +57,11 @@ function formatFlight(row: Record<string, unknown>) {
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
 
-  const url  = new URL(req.url);
-  const path = subPath(req);    // e.g. "/user/abc", "/recent", "/abc/rename", "/abc"
-  const db   = getAdmin();
+  const url = new URL(req.url);
+  const db  = getAdmin();
 
   // ── POST /flights ──────────────────────────────────────────────────────────
-  if (req.method === "POST" && path === "/") {
+  if (req.method === "POST") {
     let body: Record<string, unknown>;
     try { body = await req.json(); }
     catch { return json({ error: "Invalid JSON body" }, 400); }
@@ -89,16 +93,31 @@ Deno.serve(async (req: Request) => {
     return json(formatFlight(data as Record<string, unknown>), 201);
   }
 
-  // ── GET /flights/user/:userId ──────────────────────────────────────────────
-  const userMatch = path.match(/^\/user\/(.+)$/);
-  if (req.method === "GET" && userMatch) {
-    const userId = userMatch[1];
+  // ── GET /flights?userId=:id[&countOnly=true] ──────────────────────────────
+  const userId = url.searchParams.get("userId");
+  if (req.method === "GET" && userId) {
+    // Return only the total row count — no row data transferred
+    if (url.searchParams.get("countOnly") === "true") {
+      const { count, error } = await db
+        .from("flights")
+        .select("*", { count: "exact", head: true })
+        .eq("user_id", userId);
+
+      if (error) {
+        console.error("[flights/count]", error);
+        return json({ error: error.message }, 500);
+      }
+
+      return json({ count: count ?? 0 });
+    }
+
+    const limit = parseInt(url.searchParams.get("limit") ?? "100", 10);
     const { data, error } = await db
       .from("flights")
       .select("*")
       .eq("user_id", userId)
       .order("created_at", { ascending: false })
-      .limit(100);
+      .limit(Math.min(limit, 100));
 
     if (error) {
       console.error("[flights/user]", error);
@@ -108,8 +127,8 @@ Deno.serve(async (req: Request) => {
     return json((data ?? []).map(formatFlight));
   }
 
-  // ── GET /flights/recent ────────────────────────────────────────────────────
-  if (req.method === "GET" && (path === "/recent" || path.startsWith("/recent?"))) {
+  // ── GET /flights?recent=true[&limit=N] ────────────────────────────────────
+  if (req.method === "GET" && url.searchParams.get("recent") === "true") {
     const limit = parseInt(url.searchParams.get("limit") ?? "3", 10);
     const { data, error } = await db
       .from("flights")
@@ -125,14 +144,13 @@ Deno.serve(async (req: Request) => {
     return json((data ?? []).map(formatFlight));
   }
 
-  // ── GET /flights/detail/:id ────────────────────────────────────────────────
-  const detailMatch = path.match(/^\/detail\/(.+)$/);
-  if (req.method === "GET" && detailMatch) {
-    const id = detailMatch[1];
+  // ── GET /flights?detailId=:id ──────────────────────────────────────────────
+  const detailId = url.searchParams.get("detailId");
+  if (req.method === "GET" && detailId) {
     const { data, error } = await db
       .from("flights")
       .select("*")
-      .eq("id", id)
+      .eq("id", detailId)
       .single();
 
     if (error) {
@@ -143,18 +161,19 @@ Deno.serve(async (req: Request) => {
     return json(formatFlight(data as Record<string, unknown>));
   }
 
-  // ── PATCH /flights/:id/rename ──────────────────────────────────────────────
-  const renameMatch = path.match(/^\/(.+)\/rename$/);
-  if (req.method === "PATCH" && renameMatch) {
-    const id = renameMatch[1];
-    let body: { name?: string };
+  // ── PATCH /flights → rename  body:{id, action:"rename", name} ─────────────
+  if (req.method === "PATCH") {
+    let body: { id?: string; action?: string; name?: string };
     try { body = await req.json(); }
     catch { return json({ error: "Invalid JSON body" }, 400); }
+
+    if (!body.id) return json({ error: "id is required" }, 400);
+    if (body.action !== "rename") return json({ error: "Not found" }, 404);
 
     const { data, error } = await db
       .from("flights")
       .update({ name: body.name, updated_at: new Date().toISOString() })
-      .eq("id", id)
+      .eq("id", body.id)
       .select()
       .single();
 
@@ -166,11 +185,10 @@ Deno.serve(async (req: Request) => {
     return json(formatFlight(data as Record<string, unknown>));
   }
 
-  // ── DELETE /flights/:id ────────────────────────────────────────────────────
-  const deleteMatch = path.match(/^\/([^/]+)$/);
-  if (req.method === "DELETE" && deleteMatch) {
-    const id = deleteMatch[1];
-    const { error } = await db.from("flights").delete().eq("id", id);
+  // ── DELETE /flights?id=:id ─────────────────────────────────────────────────
+  const deleteId = url.searchParams.get("id");
+  if (req.method === "DELETE" && deleteId) {
+    const { error } = await db.from("flights").delete().eq("id", deleteId);
 
     if (error) {
       console.error("[flights/delete]", error);

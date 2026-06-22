@@ -1,23 +1,35 @@
 const { expo } = require('./app.json');
+const withGoogleMapsIosPods = require('./plugins/withGoogleMapsIosPods');
 
-const googleMapsApiKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY;
-const iosGoogleMapsApiKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_IOS_API_KEY ?? googleMapsApiKey;
-const androidGoogleMapsApiKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY ?? googleMapsApiKey;
+// A single Google Maps API key is used for both Android and iOS.
+// `.env.local` exposes it as GOOGLE_MAPS_API_KEY; we also accept the
+// EXPO_PUBLIC_GOOGLE_MAPS_API_KEY name as a fallback.
+const googleMapsApiKey =
+  process.env.GOOGLE_MAPS_API_KEY ?? process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY;
 
-const existingPlugins = expo.plugins ?? [];
-const pluginsWithoutMaps = existingPlugins.filter((plugin) => {
-  const name = Array.isArray(plugin) ? plugin[0] : plugin;
-  return name !== 'react-native-maps';
-});
-const mapsPluginConfig = {
-  ...(iosGoogleMapsApiKey ? { iosGoogleMapsApiKey } : {}),
-  ...(androidGoogleMapsApiKey ? { androidGoogleMapsApiKey } : {}),
-};
+if (!googleMapsApiKey) {
+  throw new Error('Missing GOOGLE_MAPS_API_KEY environment variable');
+}
 
-module.exports = {
+module.exports = withGoogleMapsIosPods({
   ...expo,
-  plugins: [
-    ...pluginsWithoutMaps,
-    ['react-native-maps', mapsPluginConfig],
-  ],
-};
+
+  ios: {
+    ...expo.ios,
+    config: {
+      ...expo.ios?.config,
+      googleMapsApiKey,
+    },
+  },
+
+  android: {
+    ...expo.android,
+    config: {
+      ...expo.android?.config,
+      googleMaps: {
+        ...expo.android?.config?.googleMaps,
+        apiKey: googleMapsApiKey,
+      },
+    },
+  },
+});

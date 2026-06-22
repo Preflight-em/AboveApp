@@ -67,6 +67,22 @@ function getWeatherIonicon(condition: string): string {
   return 'sunny-outline';
 }
 
+/** Translate English weather API condition strings to Hebrew. */
+function translateCondition(condition: string): string {
+  const c = condition.toLowerCase();
+  if (c.includes('thunder') || c.includes('storm'))  return 'סופת רעמים';
+  if (c.includes('snow') || c.includes('sleet'))     return 'שלג';
+  if (c.includes('drizzle'))                         return 'טפטוף';
+  if (c.includes('rain'))                            return 'גשם';
+  if (c.includes('fog') || c.includes('mist'))       return 'ערפל';
+  if (c.includes('haze') || c.includes('smoke'))     return 'אובך';
+  if (c.includes('dust') || c.includes('sand'))      return 'אבק';
+  if (c.includes('overcast'))                        return 'מעונן';
+  if (c.includes('cloud') || c.includes('partly'))   return 'מעונן חלקית';
+  if (c.includes('clear') || c.includes('sunny'))    return 'בהיר';
+  return condition;
+}
+
 export default function SummaryScreen() {
   const data         = useFlightStore((s) => s.currentAnalysis);
   const selectedDate = useFlightStore((s) => s.selectedDate ?? new Date());
@@ -203,9 +219,7 @@ export default function SummaryScreen() {
 
   const weatherIcon = getWeatherIonicon(weatherOk ? (weather.condition ?? '') : '');
   const condLabel   = weatherOk
-    ? (weather.condition
-        ? weather.condition.charAt(0).toUpperCase() + weather.condition.slice(1)
-        : 'בהיר')
+    ? (weather.condition ? translateCondition(weather.condition) : 'בהיר')
     : '—';
   const windDir  = weatherOk ? windDirLabel(weather.windDirection) : null;
   const windVal  = weatherOk ? `${Math.round(weather.windSpeed)} קמ"ש` : '—';
@@ -237,7 +251,7 @@ export default function SummaryScreen() {
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-          <Feather name="chevron-left" size={26} color={colors.graphite} />
+          <Feather name="chevron-right" size={26} color={colors.graphite} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>הערכת סיכון</Text>
         <View style={{ width: 36 }} />
@@ -339,7 +353,7 @@ export default function SummaryScreen() {
       {/* Flight params grid: radius + estimated time */}
       <View style={styles.grid}>
         <View style={styles.card}>
-          <View style={styles.cardIcon}>
+          <View style={[styles.cardIcon, { marginBottom: 8 }]}>
             <Ionicons name="radio-button-on-outline" size={18} color="#0EA5E9" />
           </View>
           <Text style={styles.cardValue}>{`${data.radius} מ׳`}</Text>
@@ -347,7 +361,7 @@ export default function SummaryScreen() {
         </View>
 
         <View style={styles.card}>
-          <View style={styles.cardIcon}>
+          <View style={[styles.cardIcon, { marginBottom: 8 }]}>
             <Ionicons name="time-outline" size={18} color="#0EA5E9" />
           </View>
           <Text style={styles.cardValue}>{`${estMinutes} דק׳`}</Text>
@@ -359,25 +373,25 @@ export default function SummaryScreen() {
           Not shown for red (no permitted altitude). */}
       {!isRed && (
         <View style={styles.paramRow}>
-          <View style={styles.paramRowLeft}>
-            <View style={styles.cardIcon}>
-              <Ionicons name="trending-up-outline" size={18} color="#0EA5E9" />
-            </View>
-            <Text style={styles.paramRowLabel}>מגבלת גובה</Text>
+          <View style={styles.cardIcon}>
+            <Ionicons name="trending-up-outline" size={18} color="#0EA5E9" />
           </View>
-          <Text style={styles.paramRowValue}>{`${altitude} מ׳`}</Text>
+          <View style={styles.paramRowContent}>
+            <Text style={styles.paramRowLabel}>מגבלת גובה</Text>
+            <Text style={styles.paramRowValue}>{`${altitude} מ׳`}</Text>
+          </View>
         </View>
       )}
 
       {/* Batteries */}
       <View style={styles.paramRow}>
-        <View style={styles.paramRowLeft}>
-          <View style={styles.cardIcon}>
-            <Ionicons name="battery-full-outline" size={18} color="#0EA5E9" />
-          </View>
-          <Text style={styles.paramRowLabel}>סוללות נדרשות</Text>
+        <View style={styles.cardIcon}>
+          <Ionicons name="battery-full-outline" size={18} color="#0EA5E9" />
         </View>
-        <Text style={styles.paramRowValue}>{batteries}</Text>
+        <View style={styles.paramRowContent}>
+          <Text style={styles.paramRowLabel}>סוללות נדרשות</Text>
+          <Text style={styles.paramRowValue}>{batteries}</Text>
+        </View>
       </View>
 
       {/* ── DATA QUALITY ──────────────────────────────────────────────────── */}
@@ -401,7 +415,7 @@ export default function SummaryScreen() {
           Entire card is tappable. Navigates to /notam (NOTAM Decoder). */}
       <TouchableOpacity
         style={styles.notamReminder}
-        onPress={() => router.push('/notam')}
+        onPress={() => router.navigate('/(tabs)/notam')}
         activeOpacity={0.75}
       >
         <View style={styles.notamReminderLeft}>
@@ -462,7 +476,7 @@ const styles = StyleSheet.create({
   container:  { flex: 1, backgroundColor: colors.bg },
 
   // ── Header
-  header:      { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 14 },
+  header:      { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 14 },
   backBtn:     { width: 36, height: 36, justifyContent: 'center' },
   headerTitle: { fontFamily: 'DMSans_700Bold', fontSize: 18, color: colors.graphite },
 
@@ -478,19 +492,19 @@ const styles = StyleSheet.create({
   altitudeLine:         { fontFamily: 'DMSans_700Bold', fontSize: 20, marginBottom: 12 },
   altitudeLineGreen:    { color: colors.safe },
   altitudeLineRed:      { color: colors.graphite },
-  reasonsList:          { gap: 6, alignItems: 'center' },
-  reasonItem:           { fontFamily: 'DMSans_400Regular', fontSize: 14, color: colors.graphiteMid, textAlign: 'center', paddingHorizontal: 8 },
+  reasonsList:          { gap: 6, alignSelf: 'stretch' },
+  reasonItem:           { fontFamily: 'DMSans_400Regular', fontSize: 14, color: colors.graphiteMid, textAlign: 'right', paddingHorizontal: 8 },
 
   // ── Zone badge
   zoneBadgeWrapper: { marginHorizontal: 16, marginTop: 6, marginBottom: 12 },
 
   // ── Forecast banner
-  forecastBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#EEF4FF', borderRadius: 12, padding: 12, marginHorizontal: 16, marginTop: 4, marginBottom: 12 },
-  forecastText:   { fontFamily: 'DMSans_500Medium', fontSize: 13, color: colors.navy },
+  forecastBanner: { flexDirection: 'row-reverse', alignItems: 'center', gap: 8, backgroundColor: '#EEF4FF', borderRadius: 12, padding: 12, marginHorizontal: 16, marginTop: 4, marginBottom: 12 },
+  forecastText:   { fontFamily: 'DMSans_500Medium', fontSize: 13, color: colors.navy, textAlign: 'right', flex: 1 },
 
   // ── Weather block
   weatherBlock:            { marginHorizontal: 16, marginTop: 6, marginBottom: 12, backgroundColor: '#FFFFFF', borderRadius: 16, padding: 16, borderWidth: 1, borderColor: '#E2E8F0', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.06, shadowRadius: 6, elevation: 2 },
-  weatherBlockHeader:      { fontFamily: 'DMSans_700Bold', fontSize: 11, color: '#94A3B8', letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 14 },
+  weatherBlockHeader:      { fontFamily: 'DMSans_700Bold', fontSize: 11, color: '#94A3B8', letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 14, textAlign: 'right' },
   weatherUnavailableNote:  { fontFamily: 'DMSans_400Regular', fontSize: 12, color: '#94A3B8', marginBottom: 10, textAlign: 'center' },
   weatherPillsRow:         { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   weatherPill:             { flex: 1, alignItems: 'center', gap: 5 },
@@ -501,27 +515,29 @@ const styles = StyleSheet.create({
   // ── Flight params grid
   grid:     { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginHorizontal: 16, marginBottom: 12 },
   card:     { width: '47.5%', backgroundColor: '#FFFFFF', borderRadius: 16, padding: 16, minHeight: 100, justifyContent: 'space-between', borderWidth: 1, borderColor: '#E2E8F0', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.06, shadowRadius: 6, elevation: 2 },
-  cardIcon: { width: 36, height: 36, borderRadius: 10, backgroundColor: '#EFF6FF', alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
-  cardValue:{ fontFamily: 'SpaceMono_700Bold', fontSize: 22, color: '#1E293B', marginBottom: 2 },
-  cardLabel:{ fontFamily: 'DMSans_400Regular', fontSize: 11, color: '#94A3B8', letterSpacing: 0.5, textTransform: 'uppercase' },
+  cardIcon:  { width: 36, height: 36, borderRadius: 10, backgroundColor: '#EFF6FF', alignItems: 'center', justifyContent: 'center' },
+  cardValue: { fontFamily: 'DMSans_700Bold', fontSize: 22, color: '#1E293B', marginBottom: 2, textAlign: 'right' },
+  cardLabel: { fontFamily: 'DMSans_400Regular', fontSize: 11, color: '#94A3B8', letterSpacing: 0.5, textTransform: 'uppercase', textAlign: 'right' },
 
   // ── Param rows (altitude limit + batteries — shared style)
-  paramRow:      { backgroundColor: '#FFFFFF', marginHorizontal: 16, borderRadius: 16, padding: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, borderWidth: 1, borderColor: '#E2E8F0', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.06, shadowRadius: 6, elevation: 2 },
-  paramRowLeft:  { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  paramRowLabel: { fontFamily: 'DMSans_500Medium', fontSize: 15, color: '#1E293B' },
-  paramRowValue: { fontFamily: 'SpaceMono_700Bold', fontSize: 22, color: '#1E293B' },
+  // Layout: row-reverse so icon (cardIcon) sits on the right (RTL leading), content stacked left.
+  // Mirrors the grid card family: same border, shadow, padding, icon bubble, value font, label font.
+  paramRow:        { backgroundColor: '#FFFFFF', marginHorizontal: 16, borderRadius: 16, padding: 16, flexDirection: 'row-reverse', alignItems: 'center', gap: 12, marginBottom: 12, borderWidth: 1, borderColor: '#E2E8F0', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.06, shadowRadius: 6, elevation: 2 },
+  paramRowContent: { flex: 1 },
+  paramRowLabel:   { fontFamily: 'DMSans_400Regular', fontSize: 11, color: '#94A3B8', letterSpacing: 0.5, textTransform: 'uppercase', marginBottom: 4, textAlign: 'right' },
+  paramRowValue:   { fontFamily: 'DMSans_700Bold', fontSize: 22, color: '#1E293B', textAlign: 'right' },
 
   // ── Partial data banner
-  partialBanner: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingHorizontal: 14, paddingVertical: 12, backgroundColor: '#FFFBEB', borderRadius: 10, borderWidth: 1, borderColor: '#FCD34D', marginHorizontal: 16, marginBottom: 16 },
-  partialText:   { fontFamily: 'DMSans_400Regular', fontSize: 12, color: '#92400E', flex: 1, lineHeight: 18 },
+  partialBanner: { flexDirection: 'row-reverse', alignItems: 'flex-start', gap: 8, paddingHorizontal: 14, paddingVertical: 12, backgroundColor: '#FFFBEB', borderRadius: 10, borderWidth: 1, borderColor: '#FCD34D', marginHorizontal: 16, marginBottom: 16 },
+  partialText:   { fontFamily: 'DMSans_400Regular', fontSize: 12, color: '#92400E', flex: 1, lineHeight: 18, textAlign: 'right' },
 
   // ── NOTAM reminder
-  notamReminder:       { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginHorizontal: 16, marginTop: 4, marginBottom: 20, paddingHorizontal: 16, paddingVertical: 14, backgroundColor: '#EEF4FF', borderRadius: 16, borderWidth: 1, borderColor: '#C7D9F8' },
-  notamReminderLeft:   { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 },
+  notamReminder:       { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', marginHorizontal: 16, marginTop: 4, marginBottom: 20, paddingHorizontal: 16, paddingVertical: 14, backgroundColor: '#EEF4FF', borderRadius: 16, borderWidth: 1, borderColor: '#C7D9F8' },
+  notamReminderLeft:   { flexDirection: 'row-reverse', alignItems: 'center', gap: 12, flex: 1 },
   notamIconBubble:     { width: 36, height: 36, borderRadius: 10, backgroundColor: '#DBEAFE', alignItems: 'center', justifyContent: 'center' },
   notamTextBlock:      { flex: 1 },
-  notamReminderAction: { fontFamily: 'DMSans_700Bold', fontSize: 15, color: colors.navy, marginBottom: 2 },
-  notamReminderContext:{ fontFamily: 'DMSans_400Regular', fontSize: 12, color: colors.graphiteMid },
+  notamReminderAction: { fontFamily: 'DMSans_700Bold', fontSize: 15, color: colors.navy, marginBottom: 2, textAlign: 'right' },
+  notamReminderContext:{ fontFamily: 'DMSans_400Regular', fontSize: 12, color: colors.graphiteMid, textAlign: 'right' },
 
   // ── Section divider (before supplementary content)
   sectionDivider: { height: 1, backgroundColor: '#E2E8F0', marginHorizontal: 16, marginVertical: 12 },
@@ -529,14 +545,14 @@ const styles = StyleSheet.create({
   // ── LLM explanation — annotation style: left border only, no card background.
   // Visually minimal so it reads as supplementary prose, not a decision card.
   // Clearly distinct from the disclaimer banner below it.
-  explanationCard:       { marginHorizontal: 16, marginBottom: 20, paddingLeft: 14, borderLeftWidth: 2, borderLeftColor: '#CBD5E1' },
-  explanationLabel:      { fontFamily: 'DMSans_700Bold', fontSize: 11, color: '#94A3B8', letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 8 },
-  explanationBody:       { fontFamily: 'DMSans_400Regular', fontSize: 13, color: colors.graphiteMid, lineHeight: 21, marginBottom: 8 },
-  explanationDisclaimer: { fontFamily: 'DMSans_400Regular', fontSize: 11, color: colors.graphiteLight, lineHeight: 16 },
+  explanationCard:       { marginHorizontal: 16, marginBottom: 20, paddingRight: 14, borderRightWidth: 2, borderRightColor: '#CBD5E1' },
+  explanationLabel:      { fontFamily: 'DMSans_700Bold', fontSize: 11, color: '#94A3B8', letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 8, textAlign: 'right' },
+  explanationBody:       { fontFamily: 'DMSans_400Regular', fontSize: 13, color: colors.graphiteMid, lineHeight: 21, marginBottom: 8, textAlign: 'right' },
+  explanationDisclaimer: { fontFamily: 'DMSans_400Regular', fontSize: 11, color: colors.graphiteLight, lineHeight: 16, textAlign: 'right' },
 
   // ── Disclaimer + action
-  disclaimerBanner: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: '#F8FAFC', borderRadius: 10, borderWidth: 1, borderColor: '#E2E8F0', marginHorizontal: 16, marginBottom: 12, marginTop: 4 },
-  disclaimerText:   { fontFamily: 'DMSans_400Regular', fontSize: 12, color: colors.graphiteMid, flex: 1, lineHeight: 18 },
+  disclaimerBanner: { flexDirection: 'row-reverse', alignItems: 'flex-start', gap: 8, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: '#F8FAFC', borderRadius: 10, borderWidth: 1, borderColor: '#E2E8F0', marginHorizontal: 16, marginBottom: 12, marginTop: 4 },
+  disclaimerText:   { fontFamily: 'DMSans_400Regular', fontSize: 12, color: colors.graphiteMid, flex: 1, lineHeight: 18, textAlign: 'right' },
   actions:          { paddingHorizontal: 16, gap: 10 },
   confirmBtn:       { backgroundColor: colors.navy, paddingVertical: 20, borderRadius: 18, alignItems: 'center' },
   confirmBtnText:   { fontFamily: 'DMSans_700Bold', fontSize: 18, color: '#fff' },

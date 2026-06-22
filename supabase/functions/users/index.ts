@@ -2,16 +2,11 @@
  * users — Edge Function
  *
  * Routes:
- *   POST  /users/register          → upsert user by deviceId, return profile
- *   PATCH /users/:id               → update user profile fields
+ *   POST  /users/register   → upsert user by deviceId, return profile
+ *   PATCH /users/:id        → update user profile fields
  *
- * Routing strategy: method-based, NOT path-based.
- * Supabase may normalize req.url to the function base URL (no sub-path),
- * making pathname.endsWith("/register") fail. Routing on HTTP method alone
- * is unconditionally correct regardless of URL format.
- *
- * Uses the Supabase service-role client to bypass RLS.
- * SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are auto-injected by the runtime.
+ * Routing on HTTP method alone — robust to any URL format Supabase relay uses.
+ * Uses the service-role client to bypass RLS.
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -27,13 +22,21 @@ function getAdmin() {
 
 /** DB row → camelCase response */
 function formatUser(row: Record<string, unknown>) {
+  const firstName = (row.first_name as string | null) ?? "";
+  const lastName  = (row.last_name  as string | null) ?? "";
+  const name      = [firstName, lastName].filter(Boolean).join(" ") ||
+                    (row.name as string | null) || "";
   return {
-    id:          row.id,
-    name:        row.name,
-    email:       row.email,
-    licenseType: row.license_type,
-    droneModel:  row.drone_model,
-    createdAt:   row.created_at,
+    id:                      row.id,
+    firstName,
+    lastName,
+    name,
+    email:                   row.email,
+    licenseType:             row.license_type,
+    droneModel:              row.drone_model,
+    droneWeightGrams:        row.drone_weight_grams        ?? null,
+    droneRegistrationNumber: row.drone_registration_number ?? null,
+    createdAt:               row.created_at,
   };
 }
 
@@ -43,11 +46,9 @@ Deno.serve(async (req: Request) => {
   const pathname = new URL(req.url).pathname;
   const db       = getAdmin();
 
-  console.log("[users] method:", req.method, "url:", req.url, "pathname:", pathname);
+  console.log("[users] method:", req.method, "url:", req.url);
 
   // ── POST → register ────────────────────────────────────────────────────────
-  // Routing on method alone — robust to any URL format the Supabase relay uses.
-  // The users function has exactly one POST endpoint: register.
   if (req.method === "POST") {
     let body: { deviceId?: string };
     try { body = await req.json(); }
@@ -58,7 +59,6 @@ Deno.serve(async (req: Request) => {
       return json({ error: "deviceId is required" }, 400);
     }
 
-    // Idempotent upsert: same deviceId always returns the same user record.
     const { data, error } = await db
       .from("users")
       .upsert(
@@ -77,8 +77,6 @@ Deno.serve(async (req: Request) => {
   }
 
   // ── PATCH → update user ────────────────────────────────────────────────────
-  // Extract the UUID from the path (last non-empty segment).
-  // Works for: /functions/v1/users/<id>, /users/<id>, or /<id>.
   if (req.method === "PATCH") {
     const id = pathname.split("/").filter(Boolean).pop() ?? "";
     if (!id || id === "users") return json({ error: "User id is required" }, 400);
@@ -88,10 +86,19 @@ Deno.serve(async (req: Request) => {
     catch { return json({ error: "Invalid JSON body" }, 400); }
 
     const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
-    if (body.name        !== undefined) updates.name         = body.name;
-    if (body.email       !== undefined) updates.email        = body.email;
+
+    if (body.firstName !== undefined) {
+      updates.first_name = body.firstName;
+      // Keep legacy `name` column in sync
+      const last = (body.lastName as string | undefined) ?? "";
+      updates.name = [body.firstName, last].filter(Boolean).join(" ");
+    }
+    if (body.lastName  !== undefined) updates.last_name  = body.lastName;
+    if (body.email     !== undefined) updates.email      = body.email;
     if (body.licenseType !== undefined) updates.license_type = body.licenseType;
     if (body.droneModel  !== undefined) updates.drone_model  = body.droneModel;
+    if (body.droneWeightGrams        !== undefined) updates.drone_weight_grams        = body.droneWeightGrams;
+    if (body.droneRegistrationNumber !== undefined) updates.drone_registration_number = body.droneRegistrationNumber;
 
     const { data, error } = await db
       .from("users")
