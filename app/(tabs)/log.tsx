@@ -27,6 +27,7 @@ import { useFlightStore } from '@/stores/flightStore';
 import { useUserStore } from '@/stores/userStore';
 import { LoadingScreen } from '@/components/ui/LoadingScreen';
 import { ErrorScreen } from '@/components/ui/ErrorScreen';
+import { normalizePersistedFlightStatus } from '@/utils/flightStatus';
 
 const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
 
@@ -116,7 +117,7 @@ function isRelevant(item: any): boolean {
 
 /** Maps status to Hebrew verdict label, accent color, and icon. */
 function getVerdict(status?: string): { label: string; color: string; icon: string } {
-  switch (status) {
+  switch (normalizePersistedFlightStatus(status)) {
     case 'SAFE_TO_FLY':
       return { label: 'מותר לטוס',     color: colors.safe,          icon: 'check-circle'   };
     case 'FLY_WITH_CAUTION':
@@ -148,6 +149,7 @@ export default function LogScreen() {
   const setRadius = useFlightStore((s) => s.setRadius);
   const setDate   = useFlightStore((s) => s.setDate);
   const setHour   = useFlightStore((s) => s.setHour);
+  const setCheckType = useFlightStore((s) => s.setCheckType);
 
   const [flights, setFlights]           = useState<any[]>([]);
   const [loading, setLoading]           = useState(true);
@@ -198,8 +200,10 @@ export default function LogScreen() {
       const now = new Date();
       setDate(now);
       setHour(now.getHours());
+      setCheckType('immediate');
       router.push('/flight/analysis');
     } else {
+      setCheckType('planned');
       router.push('/(tabs)/planning?requireDatePick=1');
     }
   };
@@ -223,10 +227,11 @@ export default function LogScreen() {
   // ── Card renderer ───────────────────────────────────────────────────────────
 
   const renderItem = ({ item }: { item: any }) => {
+    const normalizedStatus = normalizePersistedFlightStatus(item.status);
     const verdict   = getVerdict(item.status);
     const isStarred = starred.has(item.id);
     const isPlanned = getEntryType(item) === 'planned';
-    const isDenied  = item.status === 'DO_NOT_FLY';
+    const isDenied  = normalizedStatus === 'DO_NOT_FLY';
     const relevant  = isRelevant(item);
     const timeCtx   = getTimeContext(item);
 

@@ -6,16 +6,17 @@ import colors from '@/constants/colors';
 interface ErrorScreenProps {
   message: string;
   onRetry?: () => void;
+  actionLabel?: string;
 }
 
-export function ErrorScreen({ message, onRetry }: ErrorScreenProps) {
+export function ErrorScreen({ message, onRetry, actionLabel = 'נסה שוב' }: ErrorScreenProps) {
   return (
     <View style={styles.container}>
       <Feather name="alert-circle" size={40} color={colors.unsafe} />
       <Text style={styles.message}>{message}</Text>
       {onRetry && (
         <TouchableOpacity onPress={onRetry} style={styles.button}>
-          <Text style={styles.buttonText}>נסה שוב</Text>
+          <Text style={styles.buttonText}>{actionLabel}</Text>
         </TouchableOpacity>
       )}
     </View>

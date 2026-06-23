@@ -16,31 +16,29 @@ import {
 } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
-import * as Location from 'expo-location';
 import colors from '@/constants/colors';
 import { type } from '@/constants/typography';
 import api from '@/services/api';
+import { startImmediateCheck } from '@/services/immediateCheck';
 import { useFlightStore } from '@/stores/flightStore';
 import { useUserStore } from '@/stores/userStore';
 import { useOnboardingStore } from '@/stores/onboardingStore';
 import { useDroneStore, useActiveDrone } from '@/stores/droneStore';
 import { OnboardingOverlay } from '@/components/ui/OnboardingOverlay';
-import { readValidLocationUpdate } from '@/utils/location';
+import { ensureLocation } from '@/utils/ensureLocation';
+import { normalizePersistedFlightStatus } from '@/utils/flightStatus';
 
 const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 function getVerdict(statusOrLevel?: string): { label: string; color: string; icon: string } {
-  switch (statusOrLevel) {
+  switch (normalizePersistedFlightStatus(statusOrLevel)) {
     case 'SAFE_TO_FLY':
-    case 'green':
       return { label: 'מותר לטוס', color: colors.safe, icon: 'check-circle' };
     case 'FLY_WITH_CAUTION':
-    case 'yellow':
       return { label: 'בזהירות', color: colors.caution, icon: 'alert-triangle' };
     case 'DO_NOT_FLY':
-    case 'red':
       return { label: 'אסור לטוס', color: colors.unsafe, icon: 'x-circle' };
     default:
       return { label: 'לא ידוע', color: colors.graphiteLight, icon: 'help-circle' };
@@ -118,6 +116,8 @@ export default function HomeScreen() {
   const setRadius = useFlightStore((s) => s.setRadius);
   const setDate = useFlightStore((s) => s.setDate);
   const setHour = useFlightStore((s) => s.setHour);
+  const setCheckType = useFlightStore((s) => s.setCheckType);
+  const clearAnalysis = useFlightStore((s) => s.clearAnalysis);
 
   const [checkLoading, setCheckLoading] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
@@ -174,23 +174,31 @@ export default function HomeScreen() {
       setCheckError(null);
       setNeedsSettings(false);
 
-      const { status, canAskAgain } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted') {
-        if (!canAskAgain) {
+      const locationResult = await startImmediateCheck({
+        acquireLocation: () => ensureLocation('home immediate check'),
+        setCenter,
+        setRadius,
+        setDate,
+        setHour,
+        setCheckType,
+        clearAnalysis,
+        navigate: () => router.push('/flight/analysis'),
+      });
+
+      if (!locationResult.ok) {
+        if (
+          locationResult.kind === 'permission_blocked' ||
+          locationResult.kind === 'restricted' ||
+          locationResult.kind === 'services_disabled'
+        ) {
           setCheckError('גישה למיקום חסומה. יש לאפשר גישה בהגדרות המכשיר.');
           setNeedsSettings(true);
-        } else {
+        } else if (locationResult.kind === 'permission_denied') {
           setCheckError('נדרשת גישה למיקום כדי לבדוק היתר טיסה.');
+        } else {
+          setCheckError('לא ניתן לקבל מיקום. בדוק שה-GPS מופעל ונסה שוב.');
         }
-        return;
       }
-      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-
-      const now = new Date();
-      setRadius(50);
-      setDate(now);
-      setHour(now.getHours());
-      router.push('/flight/analysis');
     } catch {
       setCheckError('לא ניתן לקבל מיקום. בדוק שה-GPS מופעל ונסה שוב.');
     } finally {

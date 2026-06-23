@@ -159,6 +159,7 @@ export default function PlanningScreen() {
   const selectedHour = useFlightStore((s) => s.selectedHour);
   const setDate = useFlightStore((s) => s.setDate);
   const setHour = useFlightStore((s) => s.setHour);
+  const setCheckType = useFlightStore((s) => s.setCheckType);
 
   // ── Local UI state ────────────────────────────────────────────────────────
   const mapRef = useRef<FlightAreaMapHandle>(null);
@@ -308,6 +309,7 @@ export default function PlanningScreen() {
     if (!center || !dateConfirmed || !isDateInRange) return;
     if (selectedDate === null) setDate(effectiveDate);
     if (selectedHour === null) setHour(effectiveHour);
+    setCheckType('planned');
     router.push('/flight/analysis');
   };
 

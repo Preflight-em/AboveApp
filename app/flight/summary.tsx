@@ -39,15 +39,16 @@ import { router } from 'expo-router';
 import { Feather, Ionicons } from '@expo/vector-icons';
 import colors from '@/constants/colors';
 import { ZoneBadge, type ZoneType } from '@/components/ui/ZoneBadge';
-import { LoadingScreen } from '@/components/ui/LoadingScreen';
+import { ErrorScreen } from '@/components/ui/ErrorScreen';
 import { useFlightStore } from '@/stores/flightStore';
 import { useUserStore } from '@/stores/userStore';
 import api from '@/services/api';
 import { fetchFlightExplanation } from '@/services/notebooklm';
 import { useOnboardingStore } from '@/stores/onboardingStore';
 import { windDirLabel } from '@/utils/wind';
+import { toPersistedFlightStatus } from '@/utils/flightStatus';
+import { buildFlightSchedule, saveFlightOnce } from '@/services/flightPersistence';
 
-const savedKeys = new Set<string>();
 const TOP_PAD   = Platform.OS === 'ios' ? 54 : 28;
 
 function isSameDay(a: Date, b: Date): boolean {
@@ -85,8 +86,9 @@ function translateCondition(condition: string): string {
 
 export default function SummaryScreen() {
   const data         = useFlightStore((s) => s.currentAnalysis);
-  const selectedDate = useFlightStore((s) => s.selectedDate ?? new Date());
-  const selectedHour = useFlightStore((s) => s.selectedHour ?? new Date().getHours());
+  const selectedDate = useFlightStore((s) => s.selectedDate);
+  const selectedHour = useFlightStore((s) => s.selectedHour);
+  const checkType    = useFlightStore((s) => s.checkType);
   const clearArea    = useFlightStore((s) => s.clearArea);
   const clearAnalysis = useFlightStore((s) => s.clearAnalysis);
   const user         = useUserStore((s) => s.user);
@@ -122,60 +124,81 @@ export default function SummaryScreen() {
 
   // ── Auto-save ──────────────────────────────────────────────────────────────
   useEffect(() => {
-    if (!data || !user) return;
+    if (!data || !user || !selectedDate || selectedHour === null || !checkType) return;
+
+    const schedule = buildFlightSchedule(selectedDate, selectedHour, checkType);
+    const persistedStatus = toPersistedFlightStatus(data.risk.level);
 
     const saveKey = [
       user.id,
       data.center.latitude.toFixed(5),
       data.center.longitude.toFixed(5),
-      data.risk.level,
-      selectedDate.toISOString(),
+      persistedStatus,
+      schedule.checkType,
+      schedule.flightDate.toISOString(),
+      data.radius,
+      data.risk.lastUpdatedAt ?? '',
     ].join('|');
 
-    if (savedKeys.has(saveKey)) return;
-    savedKeys.add(saveKey);
+    void saveFlightOnce(saveKey, async () => {
+      try {
+        const res = await api.post('/flights', {
+          userId:            user.id,
+          status:            persistedStatus,
+          checkType:         schedule.checkType,
+          centerLat:         data.center.latitude,
+          centerLon:         data.center.longitude,
+          radiusM:           data.radius,
+          locationName:      data.weather.locationName || null,
+          flightDate:        schedule.flightDate.toISOString(),
+          permittedAltitude: data.flightParams.recommendedAltitude ?? null,
+          log: {
+            weatherSnapshot: {
+              temperature:      data.weather.temperature,
+              condition:        data.weather.condition,
+              windSpeed:        data.weather.windSpeed,
+              windDirection:    data.weather.windDirection ?? null,
+              visibility:       data.weather.visibility,
+              humidity:         data.weather.humidity ?? null,
+              weatherAvailable: data.weather.weatherAvailable ?? true,
+            },
+            riskResult: {
+              level:             data.risk.level,
+              reasons:           data.risk.reasons,
+              dataCompleteness:  data.risk.dataCompleteness,
+              airspaceCategory:  data.airspaceCategory,
+              ...(data.risk.kind === 'override'
+                ? { triggeredOverride: data.risk.triggeredOverride }
+                : { score: data.risk.score }
+              ),
+            },
+          },
+        });
 
-    const checkType = !isSameDay(selectedDate, new Date()) ? 'planned' : 'immediate';
-
-    api.post('/flights', {
-      userId:            user.id,
-      riskLevel:         data.risk.level,
-      checkType,
-      centerLat:         data.center.latitude,
-      centerLon:         data.center.longitude,
-      radiusM:           data.radius,
-      locationName:      data.weather.locationName ?? null,
-      flightDate:        selectedDate.toISOString(),
-      permittedAltitude: data.flightParams.recommendedAltitude ?? null,
-      log: {
-        weatherSnapshot: {
-          temperature:      data.weather.temperature,
-          condition:        data.weather.condition,
-          windSpeed:        data.weather.windSpeed,
-          windDirection:    data.weather.windDirection ?? null,
-          visibility:       data.weather.visibility,
-          humidity:         data.weather.humidity ?? null,
-          weatherAvailable: data.weather.weatherAvailable ?? true,
-        },
-        riskResult: {
-          level:             data.risk.level,
-          reasons:           data.risk.reasons,
-          dataCompleteness:  data.risk.dataCompleteness,
-          airspaceCategory:  data.airspaceCategory,
-          ...(data.risk.kind === 'override'
-            ? { triggeredOverride: data.risk.triggeredOverride }
-            : { score: data.risk.score }
-          ),
-        },
-      },
-    }).then((res) => {
-      if (res.error) console.warn('[History] Auto-save failed:', res.error.message);
-    }).catch((err) => {
-      console.warn('[History] Auto-save error:', err);
+        if (res.error) {
+          console.warn('[History] Auto-save failed:', res.error.message);
+          return false;
+        }
+        return true;
+      } catch (err) {
+        console.warn('[History] Auto-save error:', err);
+        return false;
+      }
     });
   }, []); // empty deps — run once on mount only
 
-  if (!data) return <LoadingScreen message="טוען תוצאה..." />;
+  if (!data || !selectedDate || selectedHour === null || !checkType) {
+    return (
+      <ErrorScreen
+        message="נתוני הבדיקה אינם זמינים. יש להתחיל בדיקה חדשה."
+        actionLabel="חזרה למסך הבית"
+        onRetry={() => {
+          clearAnalysis();
+          router.replace('/(tabs)');
+        }}
+      />
+    );
+  }
 
   const { risk, weather, flightParams } = data;
 

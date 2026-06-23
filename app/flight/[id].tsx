@@ -29,6 +29,7 @@ import FlightAreaMap from '@/components/map/FlightAreaMap';
 import { RenameModal } from '@/components/ui/RenameModal';
 import { LoadingScreen } from '@/components/ui/LoadingScreen';
 import { ErrorScreen } from '@/components/ui/ErrorScreen';
+import { normalizePersistedFlightStatus } from '@/utils/flightStatus';
 
 const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
 
@@ -73,6 +74,7 @@ export default function FlightDetailScreen() {
   const setRadius = useFlightStore((s) => s.setRadius);
   const setDate   = useFlightStore((s) => s.setDate);
   const setHour   = useFlightStore((s) => s.setHour);
+  const setCheckType = useFlightStore((s) => s.setCheckType);
 
   const [flight, setFlight]           = useState<any>(null);
   const [loading, setLoading]         = useState(true);
@@ -145,9 +147,11 @@ export default function FlightDetailScreen() {
       const now = new Date();
       setDate(now);
       setHour(now.getHours());
+      setCheckType('immediate');
       router.push('/flight/analysis');
     } else {
       // Planned — restore saved area; requireDatePick=1 forces a fresh date selection
+      setCheckType('planned');
       router.push('/(tabs)/planning?requireDatePick=1');
     }
   };
@@ -157,9 +161,10 @@ export default function FlightDetailScreen() {
     const name       = flight.name || flight.locationName || 'מיקום לא ידוע';
     const rawAlt     = flight.permittedAltitude ?? flight.area?.maxAltitude ?? null;
     const altPart    = rawAlt !== null ? `\nגובה מותר: עד ${Math.round(rawAlt)} מ׳` : '';
-    const verdictStr = flight.status === 'SAFE_TO_FLY'      ? 'מותר לטוס'
-                     : flight.status === 'FLY_WITH_CAUTION' ? 'מותר בזהירות'
-                     : flight.status === 'DO_NOT_FLY'       ? 'אסור לטוס'
+    const normalizedStatus = normalizePersistedFlightStatus(flight.status);
+    const verdictStr = normalizedStatus === 'SAFE_TO_FLY'      ? 'מותר לטוס'
+                     : normalizedStatus === 'FLY_WITH_CAUTION' ? 'מותר בזהירות'
+                     : normalizedStatus === 'DO_NOT_FLY'       ? 'אסור לטוס'
                      : '';
     try {
       await Share.share({
@@ -193,7 +198,7 @@ export default function FlightDetailScreen() {
   const isPlanned        = entryType === 'planned';
   const isFlightRelevant = isRelevant(flight);
 
-  const status    = flight.status as string | undefined;
+  const status    = normalizePersistedFlightStatus(flight.status);
   const riskHint  = weatherSnap
     ? getRiskHint(
         status ?? '',

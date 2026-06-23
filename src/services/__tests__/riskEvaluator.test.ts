@@ -281,7 +281,7 @@ describe('Partial data', () => {
       expect(result.score).toBe(0);
       expect(result.level).toBe('green');
     }
-    expect(result.reasons).toEqual(['No significant risk factors identified']);
+    expect(result.reasons).toEqual(['לא זוהו גורמי סיכון משמעותיים']);
   });
 
   test('null military infra → score unaffected (not treated as proximity)', () => {
@@ -301,7 +301,7 @@ describe('Reasons', () => {
   test('green result has exactly 1 neutral reason', () => {
     const result = evaluate(SAFE_INPUT);
     expect(result.reasons).toHaveLength(1);
-    expect(result.reasons[0]).toBe('No significant risk factors identified');
+    expect(result.reasons[0]).toBe('לא זוהו גורמי סיכון משמעותיים');
   });
 
   test('override result has exactly 1 reason', () => {

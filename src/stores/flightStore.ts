@@ -13,12 +13,15 @@ import type { Coordinate, FlightCheckResult } from '@/types/flight';
 
 const DEFAULT_RADIUS = 50;
 
+export type FlightCheckType = 'immediate' | 'planned';
+
 interface FlightState {
   // ── Planning ──────────────────────────────────────────────────────────────
   center: Coordinate | null;
   radius: number;           // meters, 50–500 step 50
   selectedDate: Date | null;
   selectedHour: number | null;
+  checkType: FlightCheckType | null;
 
   // ── Analysis result ───────────────────────────────────────────────────────
   currentAnalysis: FlightCheckResult | null;
@@ -30,6 +33,7 @@ interface FlightState {
   clearArea: () => void;
   setDate: (date: Date) => void;
   setHour: (hour: number) => void;
+  setCheckType: (checkType: FlightCheckType) => void;
 
   // ── Analysis actions ──────────────────────────────────────────────────────
   setCurrentAnalysis: (analysis: FlightCheckResult | null) => void;
@@ -42,6 +46,7 @@ export const useFlightStore = create<FlightState>((set) => ({
   radius: DEFAULT_RADIUS,
   selectedDate: null,
   selectedHour: null,
+  checkType: null,
   currentAnalysis: null,
 
   setCenter: (center) => set({ center }),
@@ -50,6 +55,7 @@ export const useFlightStore = create<FlightState>((set) => ({
 
   setDate: (selectedDate) => set({ selectedDate }),
   setHour: (selectedHour) => set({ selectedHour }),
+  setCheckType: (checkType) => set({ checkType }),
 
   setCurrentAnalysis: (currentAnalysis) => set({ currentAnalysis }),
   clearAnalysis: () => set({ currentAnalysis: null }),

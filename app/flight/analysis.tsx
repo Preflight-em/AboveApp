@@ -33,6 +33,7 @@ import { useUserStore } from '@/stores/userStore';
 import type { AirspaceCategory, FlightCheckResult } from '@/types/flight';
 import type { FlightRiskResult, RiskEvaluatorInput } from '@/types/risk';
 import { evaluate } from '@/services/riskEvaluator';
+import { getLicenseAltitudeLimit } from '@/utils/license';
 import {
   combineLevels,
   conditionsToLevel,
@@ -165,7 +166,7 @@ export default function AnalysisScreen() {
   const setCurrentAnalysis = useFlightStore((s) => s.setCurrentAnalysis);
 
   const licenseType     = useUserStore((s) => s.user?.licenseType ?? '');
-  const licenseAltLimit = licenseType === 'מסחרי' ? 100 : 50;
+  const licenseAltLimit = getLicenseAltitudeLimit(licenseType);
 
   const [conditions, setConditions] = useState<ConditionResult[]>(initialConditions);
   const [overall, setOverall]       = useState<OverallLevel | null>(null);
@@ -236,8 +237,8 @@ export default function AnalysisScreen() {
       await delay(500);
 
       // ── Overall verdict: strictest of airspace risk and weather conditions ──
-      const weatherLevel = conditionsToLevel(weatherRows);
-      const finalLevel   = combineLevels(risk.level, weatherLevel);
+      const conditionsLevel = conditionsToLevel([...weatherRows, regionalRow]);
+      const finalLevel      = combineLevels(risk.level, conditionsLevel);
 
       // Merge weather reasons into the risk reasons so the summary explains the
       // combined verdict. Drop the neutral "no risk" placeholder if real reasons exist.

@@ -21,6 +21,12 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { CORS, json } from "../_shared/cors.ts";
 
+const VALID_STATUSES = new Set([
+  "SAFE_TO_FLY",
+  "FLY_WITH_CAUTION",
+  "DO_NOT_FLY",
+]);
+
 function getAdmin() {
   return createClient(
     process.env.SUPABASE_URL,
@@ -65,6 +71,10 @@ Deno.serve(async (req: Request) => {
     let body: Record<string, unknown>;
     try { body = await req.json(); }
     catch { return json({ error: "Invalid JSON body" }, 400); }
+
+    if (typeof body.status !== "string" || !VALID_STATUSES.has(body.status)) {
+      return json({ error: "status must be SAFE_TO_FLY, FLY_WITH_CAUTION, or DO_NOT_FLY" }, 400);
+    }
 
     const { data, error } = await db
       .from("flights")
