@@ -1,2 +1,14 @@
 export type { User } from './user';
-export type { Coordinate, FlightAnalysisResult } from './flight';
+export type {
+  AirspaceCategory,
+  Coordinate,
+  FlightAnalysisResult,
+  FlightCheckResult,
+  FlightLogSnapshot,
+  FlightParameterKey,
+  FlightParameterSnapshot,
+  FlightParameterStatus,
+  FlightRecord,
+  PersistedFlightStatus,
+  RuntimeRiskLevel,
+} from './flight';

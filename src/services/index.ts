@@ -10,3 +10,11 @@
  */
 export { default as api, ApiError } from './apiClient';
 export type { ApiResponse } from './apiClient';
+export {
+  confirmFlight,
+  getFlightCount,
+  getFlightRecord,
+  getFlightRecords,
+  normalizeFlightLog,
+  normalizeFlightRecord,
+} from './flights';

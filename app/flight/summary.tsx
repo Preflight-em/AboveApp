@@ -153,6 +153,8 @@ export default function SummaryScreen() {
           flightDate:        schedule.flightDate.toISOString(),
           permittedAltitude: data.flightParams.recommendedAltitude ?? null,
           log: {
+            schemaVersion: 1,
+            parameters: data.parameters,
             weatherSnapshot: {
               temperature:      data.weather.temperature,
               condition:        data.weather.condition,

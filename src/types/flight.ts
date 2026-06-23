@@ -10,6 +10,43 @@
 
 import type { FlightRiskResult } from './risk';
 
+export type RuntimeRiskLevel = 'green' | 'yellow' | 'red';
+
+export type PersistedFlightStatus =
+  | 'SAFE_TO_FLY'
+  | 'FLY_WITH_CAUTION'
+  | 'DO_NOT_FLY';
+
+export type FlightParameterKey =
+  | 'wind'
+  | 'gusts'
+  | 'rain'
+  | 'cloud'
+  | 'visibility'
+  | 'temperature'
+  | 'regional';
+
+export type FlightParameterStatus = 'ok' | 'caution' | 'unsuitable' | 'unavailable';
+
+export interface FlightParameterSnapshot {
+  key: FlightParameterKey;
+  label: string;
+  value: string | null;
+  unit: string | null;
+  status: FlightParameterStatus;
+  message: string;
+  unavailable: boolean;
+  sourceTimestamp?: string;
+}
+
+export interface FlightLogSnapshot extends Record<string, unknown> {
+  /** 1 for the current parameter-snapshot structure; 0 for normalized legacy logs. */
+  schemaVersion: number;
+  parameters: FlightParameterSnapshot[];
+  weatherSnapshot?: Record<string, unknown>;
+  riskResult?: Record<string, unknown>;
+}
+
 export interface Coordinate {
   latitude: number;
   longitude: number;
@@ -29,6 +66,8 @@ export type AirspaceCategory = 'PROHIBITED' | 'DANGEROUS' | 'RESTRICTED' | 'OPEN
  */
 export interface FlightCheckResult {
   risk: FlightRiskResult;
+  /** Immutable per-parameter decisions captured at check time. */
+  parameters: FlightParameterSnapshot[];
   /** Actual airspace classification from the API. null when data was unavailable.
    *  Drives the ZoneBadge in summary.tsx — never derived from risk level. */
   airspaceCategory: AirspaceCategory | null;
@@ -51,6 +90,24 @@ export interface FlightCheckResult {
   };
   center: Coordinate;
   radius: number;
+}
+
+export interface FlightRecord {
+  id: string;
+  name: string | null;
+  status: PersistedFlightStatus | null;
+  checkType: 'immediate' | 'planned';
+  center: Coordinate | null;
+  radiusM: number | null;
+  locationName: string | null;
+  flightDate: string | null;
+  permittedAltitude: number | null;
+  log: FlightLogSnapshot;
+  createdAt: string;
+  updatedAt: string | null;
+  flightConfirmed: boolean;
+  flightConfirmedAt: string | null;
+  confirmedAgainstRecommendation: boolean;
 }
 
 export interface FlightAnalysisResult {

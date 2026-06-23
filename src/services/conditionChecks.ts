@@ -23,7 +23,11 @@
  * The overall level combines the strictest weather condition with the airspace
  * verdict (see overallLevel + combineLevels).
  */
-import type { AirspaceCategory } from '@/types/flight';
+import type {
+  AirspaceCategory,
+  FlightParameterSnapshot,
+  FlightParameterStatus,
+} from '@/types/flight';
 import type { FlightRiskResult } from '@/types/risk';
 
 export type ConditionStatus = 'loading' | 'suitable' | 'caution' | 'unsuitable' | 'error';
@@ -300,4 +304,55 @@ export function combineLevels(...levels: OverallLevel[]): OverallLevel {
   if (levels.includes('red')) return 'red';
   if (levels.includes('yellow')) return 'yellow';
   return 'green';
+}
+
+export function toParameterStatus(status: ConditionStatus): FlightParameterStatus {
+  switch (status) {
+    case 'suitable':   return 'ok';
+    case 'caution':    return 'caution';
+    case 'unsuitable': return 'unsuitable';
+    case 'loading':
+    case 'error':      return 'unavailable';
+  }
+}
+
+function measuredValue(row: ConditionResult): { value: string | null; unit: string | null } {
+  if (row.value === null) return { value: null, unit: null };
+
+  switch (row.key) {
+    case 'wind':
+      return { value: row.value.replace(/\s*קמ"ש$/, ''), unit: 'קמ"ש' };
+    case 'visibility':
+      return { value: row.value.replace(/\s*ק"מ$/, ''), unit: 'ק"מ' };
+    case 'temperature':
+      return { value: row.value.replace(/°$/, ''), unit: '°C' };
+    default:
+      return { value: row.value, unit: null };
+  }
+}
+
+/** Serializes final evaluated rows without recalculating their historic status. */
+export function serializeConditionParameters(
+  conditions: ConditionResult[],
+  sourceTimestamps: Partial<Record<ConditionKey, string>> = {},
+): FlightParameterSnapshot[] {
+  return conditions.map((condition) => {
+    const status = toParameterStatus(condition.status);
+    const unavailable = status === 'unavailable';
+    const measurement = measuredValue(condition);
+    const sourceTimestamp = sourceTimestamps[condition.key];
+
+    return {
+      key: condition.key,
+      label: condition.label,
+      value: measurement.value,
+      unit: measurement.unit,
+      status,
+      message: unavailable
+        ? 'המידע לא התקבל'
+        : condition.reason ?? condition.statusText,
+      unavailable,
+      ...(sourceTimestamp ? { sourceTimestamp } : {}),
+    };
+  });
 }

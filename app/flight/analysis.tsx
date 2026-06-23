@@ -40,6 +40,7 @@ import {
   evaluateRegionalCondition,
   evaluateWeatherConditions,
   initialConditions,
+  serializeConditionParameters,
   type ConditionResult,
   type ConditionStatus,
   type OverallLevel,
@@ -249,6 +250,12 @@ export default function AnalysisScreen() {
       mergedReasons = mergedReasons.slice(0, 4);
 
       const combinedRisk = { ...risk, level: finalLevel, reasons: mergedReasons } as FlightRiskResult;
+      const parameters = serializeConditionParameters(
+        [...weatherRows, regionalRow],
+        typeof airspaceData?.checkedAt === 'string'
+          ? { regional: airspaceData.checkedAt }
+          : {},
+      );
 
       // ── Flight params ─────────────────────────────────────────────────────
       const areaM2          = Math.PI * radius * radius;
@@ -257,6 +264,7 @@ export default function AnalysisScreen() {
 
       const result: FlightCheckResult = {
         risk: combinedRisk,
+        parameters,
         airspaceCategory,
         weather: {
           windSpeed:        weatherData?.windSpeed     ?? 0,

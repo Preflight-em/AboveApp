@@ -11,6 +11,7 @@
  *   GET    /flights?recent=true[&limit=N]         → most recent flights across all users
  *   GET    /flights?detailId=:id                  → single flight detail
  *   PATCH  /flights  body:{id,action:"rename",name} → rename a flight
+ *   PATCH  /flights  body:{flightId,action:"confirmFlight",confirmedAgainstRecommendation} → confirm a flight
  *   DELETE /flights?id=:id                        → delete a flight
  *
  * Response fields are returned in both camelCase (log.tsx) and snake_case
@@ -20,6 +21,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { CORS, json } from "../_shared/cors.ts";
+import { decideFlightConfirmation } from "./confirmation.ts";
 
 const VALID_STATUSES = new Set([
   "SAFE_TO_FLY",
@@ -45,6 +47,9 @@ function formatFlight(row: Record<string, unknown>) {
     check_type:        row.check_type,     // snake_case for RecentFlightsCard
     polygon:           row.polygon,
     // New center+radius fields
+    centerLat:         row.center_lat,
+    centerLon:         row.center_lon,
+    radiusM:           row.radius_m,
     center_lat:        row.center_lat,
     center_lon:        row.center_lon,
     radius_m:          row.radius_m,
@@ -54,6 +59,9 @@ function formatFlight(row: Record<string, unknown>) {
     flight_date:       row.flight_date,    // snake_case
     permittedAltitude: row.permitted_altitude,
     log:               row.log,
+    flightConfirmed:   row.flight_confirmed === true,
+    flightConfirmedAt: row.flight_confirmed_at ?? null,
+    confirmedAgainstRecommendation: row.confirmed_against_recommendation === true,
     createdAt:         row.created_at,     // camelCase for log.tsx
     created_at:        row.created_at,     // snake_case for RecentFlightsCard
     updatedAt:         row.updated_at,
@@ -65,6 +73,9 @@ Deno.serve(async (req: Request) => {
 
   const url = new URL(req.url);
   const db  = getAdmin();
+  const confirmedOnly =
+    url.searchParams.get("confirmedOnly") === "true" ||
+    url.searchParams.get("flightConfirmed") === "true";
 
   // ── POST /flights ──────────────────────────────────────────────────────────
   if (req.method === "POST") {
@@ -108,10 +119,12 @@ Deno.serve(async (req: Request) => {
   if (req.method === "GET" && userId) {
     // Return only the total row count — no row data transferred
     if (url.searchParams.get("countOnly") === "true") {
-      const { count, error } = await db
+      let query = db
         .from("flights")
         .select("*", { count: "exact", head: true })
         .eq("user_id", userId);
+      if (confirmedOnly) query = query.eq("flight_confirmed", true);
+      const { count, error } = await query;
 
       if (error) {
         console.error("[flights/count]", error);
@@ -122,10 +135,12 @@ Deno.serve(async (req: Request) => {
     }
 
     const limit = parseInt(url.searchParams.get("limit") ?? "100", 10);
-    const { data, error } = await db
+    let query = db
       .from("flights")
       .select("*")
-      .eq("user_id", userId)
+      .eq("user_id", userId);
+    if (confirmedOnly) query = query.eq("flight_confirmed", true);
+    const { data, error } = await query
       .order("created_at", { ascending: false })
       .limit(Math.min(limit, 100));
 
@@ -140,9 +155,11 @@ Deno.serve(async (req: Request) => {
   // ── GET /flights?recent=true[&limit=N] ────────────────────────────────────
   if (req.method === "GET" && url.searchParams.get("recent") === "true") {
     const limit = parseInt(url.searchParams.get("limit") ?? "3", 10);
-    const { data, error } = await db
+    let query = db
       .from("flights")
-      .select("*")
+      .select("*");
+    if (confirmedOnly) query = query.eq("flight_confirmed", true);
+    const { data, error } = await query
       .order("created_at", { ascending: false })
       .limit(Math.min(limit, 20));
 
@@ -171,11 +188,77 @@ Deno.serve(async (req: Request) => {
     return json(formatFlight(data as Record<string, unknown>));
   }
 
-  // ── PATCH /flights → rename  body:{id, action:"rename", name} ─────────────
+  // ── PATCH /flights → confirm or rename ─────────────────────────────────────
   if (req.method === "PATCH") {
-    let body: { id?: string; action?: string; name?: string };
+    let body: {
+      id?: string;
+      flightId?: string;
+      action?: string;
+      name?: string;
+      confirmedAgainstRecommendation?: boolean;
+    };
     try { body = await req.json(); }
     catch { return json({ error: "Invalid JSON body" }, 400); }
+
+    if (body.action === "confirmFlight") {
+      if (!body.flightId || typeof body.flightId !== "string") {
+        return json({ error: "flightId is required" }, 400);
+      }
+      if (typeof body.confirmedAgainstRecommendation !== "boolean") {
+        return json({ error: "confirmedAgainstRecommendation must be a boolean" }, 400);
+      }
+
+      const { data: existing, error: findError } = await db
+        .from("flights")
+        .select("*")
+        .eq("id", body.flightId)
+        .maybeSingle();
+
+      if (findError) {
+        console.error("[flights/confirm/find]", findError);
+        return json({ error: findError.message }, 500);
+      }
+      if (!existing) return json({ error: "Flight check not found" }, 404);
+
+      const now = new Date().toISOString();
+      const decision = decideFlightConfirmation(
+        existing,
+        body.confirmedAgainstRecommendation,
+        now,
+      );
+      if (!decision.ok) return json({ error: decision.message }, 400);
+      if (decision.alreadyConfirmed) {
+        return json(formatFlight(existing as Record<string, unknown>));
+      }
+
+      const { data: updated, error: updateError } = await db
+        .from("flights")
+        .update(decision.updates)
+        .eq("id", body.flightId)
+        .eq("flight_confirmed", false)
+        .select()
+        .maybeSingle();
+
+      if (updateError) {
+        console.error("[flights/confirm/update]", updateError);
+        return json({ error: updateError.message }, 500);
+      }
+      if (updated) return json(formatFlight(updated as Record<string, unknown>));
+
+      // Another request may have won the false→true transition. Return that
+      // confirmed row unchanged so concurrent retries remain idempotent.
+      const { data: latest, error: latestError } = await db
+        .from("flights")
+        .select("*")
+        .eq("id", body.flightId)
+        .maybeSingle();
+      if (latestError) return json({ error: latestError.message }, 500);
+      if (!latest) return json({ error: "Flight check not found" }, 404);
+      if (latest.flight_confirmed !== true) {
+        return json({ error: "Flight confirmation could not be completed" }, 409);
+      }
+      return json(formatFlight(latest as Record<string, unknown>));
+    }
 
     if (!body.id) return json({ error: "id is required" }, 400);
     if (body.action !== "rename") return json({ error: "Not found" }, 404);

@@ -1,9 +1,4 @@
-export type RuntimeRiskLevel = 'green' | 'yellow' | 'red';
-
-export type PersistedFlightStatus =
-  | 'SAFE_TO_FLY'
-  | 'FLY_WITH_CAUTION'
-  | 'DO_NOT_FLY';
+import type { PersistedFlightStatus, RuntimeRiskLevel } from '@/types/flight';
 
 const STATUS_BY_LEVEL: Record<RuntimeRiskLevel, PersistedFlightStatus> = {
   green: 'SAFE_TO_FLY',

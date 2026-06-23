@@ -108,9 +108,13 @@ async function _request<T>(
     const parsed: unknown = text.length > 0 ? JSON.parse(text) : null;
 
     if (!response.ok) {
-      const errorMessage =
-        typeof parsed === 'object' && parsed !== null && 'message' in parsed
-          ? String((parsed as Record<string, unknown>).message)
+      const errorBody = typeof parsed === 'object' && parsed !== null
+        ? parsed as Record<string, unknown>
+        : null;
+      const errorMessage = errorBody && 'message' in errorBody
+        ? String(errorBody.message)
+        : errorBody && 'error' in errorBody
+          ? String(errorBody.error)
           : `HTTP ${response.status}`;
 
       if (__DEV__) {
