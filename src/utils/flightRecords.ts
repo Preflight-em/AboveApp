@@ -1,4 +1,8 @@
-import type { FlightRecord } from '@/types/flight';
+import type { FlightRecord, RuntimeRiskLevel } from '@/types/flight';
+
+export function confirmedAgainstRecommendationForLevel(level: RuntimeRiskLevel): boolean {
+  return level === 'red';
+}
 
 export function isFlightConfirmed(record: Pick<FlightRecord, 'flightConfirmed'>): boolean {
   return record.flightConfirmed;

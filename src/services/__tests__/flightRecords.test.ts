@@ -2,23 +2,27 @@ import { ApiError } from '../apiClient';
 
 const mockPatch = jest.fn();
 const mockGet = jest.fn();
+const mockPost = jest.fn();
 
 jest.mock('../api', () => ({
   __esModule: true,
   default: {
     patch: (...args: unknown[]) => mockPatch(...args),
     get: (...args: unknown[]) => mockGet(...args),
+    post: (...args: unknown[]) => mockPost(...args),
   },
 }));
 
 import {
   confirmFlight,
+  createFlightCheck,
   getFlightCount,
   normalizeFlightLog,
   normalizeFlightRecord,
 } from '../flights';
 import {
   confirmedFlightRecords,
+  confirmedAgainstRecommendationForLevel,
   isFlightConfirmed,
   isRedConfirmedAgainstRecommendation,
   totalConfirmedFlightCount,
@@ -101,12 +105,42 @@ describe('confirmed-flight selectors', () => {
     expect(isRedConfirmedAgainstRecommendation(records[2]!)).toBe(true);
     expect(isRedConfirmedAgainstRecommendation(records[1]!)).toBe(false);
   });
+
+  test.each([
+    ['green', false],
+    ['yellow', false],
+    ['red', true],
+  ] as const)('maps %s confirmation to against-recommendation=%s', (level, expected) => {
+    expect(confirmedAgainstRecommendationForLevel(level)).toBe(expected);
+  });
 });
 
 describe('typed flights client', () => {
   beforeEach(() => {
     mockPatch.mockReset();
     mockGet.mockReset();
+    mockPost.mockReset();
+  });
+
+  test('create returns the normalized server-generated record ID', async () => {
+    mockPost.mockResolvedValue({
+      data: rawRecord({ id: 'server-flight-id' }),
+      error: null,
+      status: 201,
+    });
+
+    await expect(createFlightCheck({
+      userId: 'user-1',
+      status: 'SAFE_TO_FLY',
+      checkType: 'immediate',
+      centerLat: 32.1,
+      centerLon: 34.8,
+      radiusM: 150,
+      locationName: null,
+      flightDate: '2026-06-23T10:00:00.000Z',
+      permittedAltitude: 50,
+      log: { schemaVersion: 1, parameters: [] },
+    })).resolves.toMatchObject({ id: 'server-flight-id' });
   });
 
   test('network failure remains retryable and no local confirmation is applied', async () => {

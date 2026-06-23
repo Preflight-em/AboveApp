@@ -6,6 +6,7 @@ import type {
   FlightParameterSnapshot,
   FlightParameterStatus,
   FlightRecord,
+  PersistedFlightStatus,
 } from '@/types/flight';
 import { normalizePersistedFlightStatus } from '@/utils/flightStatus';
 
@@ -117,6 +118,30 @@ export function normalizeFlightRecord(value: unknown): FlightRecord {
 
 export interface ConfirmFlightOptions {
   confirmedAgainstRecommendation: boolean;
+}
+
+export interface CreateFlightCheckInput {
+  userId: string;
+  status: PersistedFlightStatus;
+  checkType: 'immediate' | 'planned';
+  centerLat: number;
+  centerLon: number;
+  radiusM: number;
+  locationName: string | null;
+  flightDate: string;
+  permittedAltitude: number | null;
+  log: FlightLogSnapshot;
+}
+
+export async function createFlightCheck(
+  input: CreateFlightCheckInput,
+): Promise<FlightRecord> {
+  const response = await api.post<unknown>('/flights', input);
+  if (response.error) throw response.error;
+  if (!response.data) throw new ApiError(502, 'Flight check save returned no record');
+  const record = normalizeFlightRecord(response.data);
+  if (!record.id) throw new ApiError(502, 'Flight check save returned no ID');
+  return record;
 }
 
 export async function confirmFlight(

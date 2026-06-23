@@ -1,38 +1,50 @@
 import type { FlightCheckType } from '@/stores/flightStore';
 
-const successfulSaveKeys = new Set<string>();
-const savesInFlight = new Map<string, Promise<SaveOnceResult>>();
+const successfulSaves = new Map<string, unknown>();
+const savesInFlight = new Map<string, Promise<SaveOnceResult<unknown>>>();
 
-export type SaveOnceResult = 'saved' | 'duplicate' | 'failed';
+export type SaveOnceResult<T> =
+  | { status: 'saved'; value: T }
+  | { status: 'duplicate'; value: T }
+  | { status: 'failed'; error: unknown };
 
 /**
  * Deduplicates successful and concurrent saves. Failed attempts are deliberately
  * not retained, allowing a later mount or explicit retry to try again.
  */
-export function saveFlightOnce(
+export function saveFlightOnce<T>(
   key: string,
-  save: () => Promise<boolean>,
-): Promise<SaveOnceResult> {
-  if (successfulSaveKeys.has(key)) return Promise.resolve('duplicate');
+  save: () => Promise<T>,
+): Promise<SaveOnceResult<T>> {
+  if (successfulSaves.has(key)) {
+    return Promise.resolve({
+      status: 'duplicate',
+      value: successfulSaves.get(key) as T,
+    });
+  }
 
-  const existing = savesInFlight.get(key);
+  const existing = savesInFlight.get(key) as Promise<SaveOnceResult<T>> | undefined;
   if (existing) return existing;
 
-  const attempt = (async (): Promise<SaveOnceResult> => {
+  const attempt = (async (): Promise<SaveOnceResult<T>> => {
     try {
-      const succeeded = await save();
-      if (!succeeded) return 'failed';
-      successfulSaveKeys.add(key);
-      return 'saved';
-    } catch {
-      return 'failed';
+      const value = await save();
+      successfulSaves.set(key, value);
+      return { status: 'saved', value };
+    } catch (error) {
+      return { status: 'failed', error };
     } finally {
       savesInFlight.delete(key);
     }
   })();
 
-  savesInFlight.set(key, attempt);
+  savesInFlight.set(key, attempt as Promise<SaveOnceResult<unknown>>);
   return attempt;
+}
+
+/** Keeps the cached result in sync after an update to the persisted record. */
+export function updateSuccessfulSave<T>(key: string, value: T): void {
+  if (successfulSaves.has(key)) successfulSaves.set(key, value);
 }
 
 export function buildFlightSchedule(
@@ -49,6 +61,6 @@ export function buildFlightSchedule(
 
 /** Test-only reset for module-level successful-save state. */
 export function resetFlightSaveStateForTests(): void {
-  successfulSaveKeys.clear();
+  successfulSaves.clear();
   savesInFlight.clear();
 }

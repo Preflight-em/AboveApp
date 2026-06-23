@@ -12,6 +12,7 @@ export { default as api, ApiError } from './apiClient';
 export type { ApiResponse } from './apiClient';
 export {
   confirmFlight,
+  createFlightCheck,
   getFlightCount,
   getFlightRecord,
   getFlightRecords,

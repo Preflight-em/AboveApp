@@ -1,134 +1,218 @@
-/**
- * Summary screen — displays the flight risk indication.
- *
- * Risk model: green / yellow / red indication, not a legal decision.
- * Responsibility for the final go/no-go rests with the operator.
- *
- * Reads FlightCheckResult from the flight store.
- * Branches only on risk.level for visual styling — never on risk.kind.
- * score is never displayed (internal only).
- *
- * Screen section order (top → bottom):
- *   VERDICT ZONE
- *     Header
- *     Hero card (verdict + altitude [green] / block text [red] + reasons)
- *     Forecast banner (if future date)
- *   OPERATIONAL DATA
- *     Weather block (— when unavailable)
- *     Flight params grid (radius | estimated time)
- *     Altitude limit card (green + yellow only)
- *     Batteries card
- *   DATA QUALITY
- *     Partial banner (if partial AND kind ≠ override)
- *   PRE-FLIGHT ACTION
- *     NOTAM reminder → /notam (always shown, tappable)
- *   SUPPLEMENTARY CONTEXT
- *     LLM explanation (if available, low visual weight)
- *   DISCLAIMER + ACTION
- *     Non-authoritative disclaimer
- *     "בדוק אזור אחר" button
- *
- * Zone badge driven by data.airspaceCategory (real airspace classification).
- * Rendered only when classification is available; hidden when null.
- */
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Animated, StyleSheet, Text, View, ScrollView, TouchableOpacity, Platform,
+  ActivityIndicator,
+  Alert,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 import { router } from 'expo-router';
-import { Feather, Ionicons } from '@expo/vector-icons';
+import { Feather } from '@expo/vector-icons';
 import colors from '@/constants/colors';
-import { ZoneBadge, type ZoneType } from '@/components/ui/ZoneBadge';
 import { ErrorScreen } from '@/components/ui/ErrorScreen';
-import { useFlightStore } from '@/stores/flightStore';
-import { useUserStore } from '@/stores/userStore';
-import api from '@/services/api';
+import { ZoneBadge, type ZoneType } from '@/components/ui/ZoneBadge';
+import {
+  buildFlightSchedule,
+  saveFlightOnce,
+  updateSuccessfulSave,
+} from '@/services/flightPersistence';
+import { confirmFlight, createFlightCheck } from '@/services/flights';
 import { fetchFlightExplanation } from '@/services/notebooklm';
+import { useFlightStore } from '@/stores/flightStore';
 import { useOnboardingStore } from '@/stores/onboardingStore';
-import { windDirLabel } from '@/utils/wind';
+import { useUserStore } from '@/stores/userStore';
+import type {
+  FlightParameterKey,
+  FlightParameterSnapshot,
+  FlightParameterStatus,
+  FlightRecord,
+  RuntimeRiskLevel,
+} from '@/types/flight';
+import { confirmedAgainstRecommendationForLevel } from '@/utils/flightRecords';
 import { toPersistedFlightStatus } from '@/utils/flightStatus';
-import { buildFlightSchedule, saveFlightOnce } from '@/services/flightPersistence';
 
-const TOP_PAD   = Platform.OS === 'ios' ? 54 : 28;
+const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
+
+const RESPONSIBILITIES = [
+  'בדיקת מגבלות טיסה והנחיות באזור',
+  'בדיקת אנשים, מבנים ומכשולים בסביבה',
+  'שמירה על קשר עין עם הרחפן',
+  'בדיקת מצב הרחפן, הסוללה והמדחפים',
+  'וידוא האישורים הנדרשים',
+  'בדיקה שהתנאים לא השתנו מאז ביצוע הבדיקה',
+] as const;
+
+const PARAMETER_ICONS: Record<FlightParameterKey, React.ComponentProps<typeof Feather>['name']> = {
+  wind: 'wind',
+  gusts: 'wind',
+  rain: 'cloud-rain',
+  cloud: 'cloud',
+  visibility: 'eye',
+  temperature: 'thermometer',
+  regional: 'shield',
+};
+
+const STATUS_META: Record<FlightParameterStatus, {
+  label: string;
+  icon: React.ComponentProps<typeof Feather>['name'];
+  color: string;
+  backgroundColor: string;
+}> = {
+  ok: {
+    label: 'תקין',
+    icon: 'check-circle',
+    color: colors.safe,
+    backgroundColor: colors.safeLight,
+  },
+  caution: {
+    label: 'זהירות',
+    icon: 'alert-triangle',
+    color: colors.caution,
+    backgroundColor: colors.cautionLight,
+  },
+  unsuitable: {
+    label: 'לא מתאים',
+    icon: 'x-circle',
+    color: colors.unsafe,
+    backgroundColor: colors.unsafeLight,
+  },
+  unavailable: {
+    label: 'המידע לא התקבל',
+    icon: 'help-circle',
+    color: colors.graphiteMid,
+    backgroundColor: colors.surfaceElevated,
+  },
+};
+
+type SaveStatus = 'saving' | 'failed' | 'persisted';
+type ConfirmationStatus = 'idle' | 'confirming' | 'failed' | 'confirmed';
 
 function isSameDay(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear()
+    && a.getMonth() === b.getMonth()
+    && a.getDate() === b.getDate();
+}
+
+function verdictForLevel(level: RuntimeRiskLevel): {
+  label: string;
+  icon: React.ComponentProps<typeof Feather>['name'];
+  color: string;
+  backgroundColor: string;
+} {
+  switch (level) {
+    case 'green':
+      return {
+        label: 'התנאים מתאימים לטיסה',
+        icon: 'check-circle',
+        color: colors.safe,
+        backgroundColor: colors.safeLight,
+      };
+    case 'yellow':
+      return {
+        label: 'ניתן לטוס בזהירות',
+        icon: 'alert-triangle',
+        color: colors.caution,
+        backgroundColor: colors.cautionLight,
+      };
+    case 'red':
+      return {
+        label: 'אין לטוס בתנאים הנוכחיים',
+        icon: 'x-circle',
+        color: colors.unsafe,
+        backgroundColor: colors.unsafeLight,
+      };
+  }
+}
+
+function effectiveParameterStatus(parameter: FlightParameterSnapshot): FlightParameterStatus {
+  if (parameter.key === 'gusts' || parameter.unavailable) return 'unavailable';
+  return parameter.status;
+}
+
+function parameterValue(parameter: FlightParameterSnapshot): string {
+  if (effectiveParameterStatus(parameter) === 'unavailable' || parameter.value === null) return '—';
+  return parameter.unit ? `${parameter.value} ${parameter.unit}` : parameter.value;
+}
+
+function ParameterRow({ parameter }: { parameter: FlightParameterSnapshot }) {
+  const status = effectiveParameterStatus(parameter);
+  const statusMeta = STATUS_META[status];
+  const explanation = parameter.key === 'gusts'
+    ? 'אין מקור נתונים אמיתי למשבים בבדיקה זו.'
+    : parameter.message;
+
   return (
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth()    === b.getMonth()    &&
-    a.getDate()     === b.getDate()
+    <View
+      style={styles.parameterRow}
+      accessible
+      accessibilityLabel={`${parameter.label}, ${parameterValue(parameter)}, ${statusMeta.label}`}
+    >
+      <View style={[styles.parameterIcon, { backgroundColor: statusMeta.backgroundColor }]}>
+        <Feather name={PARAMETER_ICONS[parameter.key]} size={19} color={statusMeta.color} />
+      </View>
+
+      <View style={styles.parameterContent}>
+        <View style={styles.parameterHeadingRow}>
+          <Text style={styles.parameterLabel}>{parameter.label}</Text>
+          <Text style={styles.parameterValue}>{parameterValue(parameter)}</Text>
+        </View>
+        <View style={styles.parameterStatusRow}>
+          <View style={[styles.statusPill, { backgroundColor: statusMeta.backgroundColor }]}>
+            <Feather name={statusMeta.icon} size={13} color={statusMeta.color} />
+            <Text style={[styles.statusText, { color: statusMeta.color }]}>{statusMeta.label}</Text>
+          </View>
+        </View>
+        {explanation ? <Text style={styles.parameterExplanation}>{explanation}</Text> : null}
+      </View>
+    </View>
   );
 }
 
-function getWeatherIonicon(condition: string): string {
-  const c = condition.toLowerCase();
-  if (c.includes('rain') || c.includes('drizzle'))  return 'rainy-outline';
-  if (c.includes('storm') || c.includes('thunder')) return 'thunderstorm-outline';
-  if (c.includes('snow'))                            return 'snow-outline';
-  if (c.includes('cloud') || c.includes('overcast')) return 'cloudy-outline';
-  return 'sunny-outline';
-}
-
-/** Translate English weather API condition strings to Hebrew. */
-function translateCondition(condition: string): string {
-  const c = condition.toLowerCase();
-  if (c.includes('thunder') || c.includes('storm'))  return 'סופת רעמים';
-  if (c.includes('snow') || c.includes('sleet'))     return 'שלג';
-  if (c.includes('drizzle'))                         return 'טפטוף';
-  if (c.includes('rain'))                            return 'גשם';
-  if (c.includes('fog') || c.includes('mist'))       return 'ערפל';
-  if (c.includes('haze') || c.includes('smoke'))     return 'אובך';
-  if (c.includes('dust') || c.includes('sand'))      return 'אבק';
-  if (c.includes('overcast'))                        return 'מעונן';
-  if (c.includes('cloud') || c.includes('partly'))   return 'מעונן חלקית';
-  if (c.includes('clear') || c.includes('sunny'))    return 'בהיר';
-  return condition;
-}
-
 export default function SummaryScreen() {
-  const data         = useFlightStore((s) => s.currentAnalysis);
-  const selectedDate = useFlightStore((s) => s.selectedDate);
-  const selectedHour = useFlightStore((s) => s.selectedHour);
-  const checkType    = useFlightStore((s) => s.checkType);
-  const clearArea    = useFlightStore((s) => s.clearArea);
-  const clearAnalysis = useFlightStore((s) => s.clearAnalysis);
-  const user         = useUserStore((s) => s.user);
+  const data = useFlightStore((state) => state.currentAnalysis);
+  const selectedDate = useFlightStore((state) => state.selectedDate);
+  const selectedHour = useFlightStore((state) => state.selectedHour);
+  const checkType = useFlightStore((state) => state.checkType);
+  const clearArea = useFlightStore((state) => state.clearArea);
+  const clearAnalysis = useFlightStore((state) => state.clearAnalysis);
+  const user = useUserStore((state) => state.user);
 
   const [explanation, setExplanation] = useState<string | null>(null);
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('saving');
+  const [savedRecord, setSavedRecord] = useState<FlightRecord | null>(null);
+  const [confirmationStatus, setConfirmationStatus] = useState<ConfirmationStatus>('idle');
+  const [confirmationError, setConfirmationError] = useState<string | null>(null);
+  const saveKeyRef = useRef<string | null>(null);
+  const confirmationInFlightRef = useRef(false);
+
+  const hasCompletedFirstCheck = useOnboardingStore((state) => state.hasCompletedFirstCheck);
+  const markFirstCheckComplete = useOnboardingStore((state) => state.markFirstCheckComplete);
 
   useEffect(() => {
     if (!data) return;
-    fetchFlightExplanation({
-      level:   data.risk.level,
+    void fetchFlightExplanation({
+      level: data.risk.level,
       reasons: data.risk.reasons,
     }).then(setExplanation);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // ── First-success toast ────────────────────────────────────────────────────
-  const hasCompletedFirstCheck = useOnboardingStore((s) => s.hasCompletedFirstCheck);
-  const markFirstCheckComplete = useOnboardingStore((s) => s.markFirstCheckComplete);
-  const toastOpacity           = useRef(new Animated.Value(0)).current;
+  }, [data]);
 
   useEffect(() => {
-    if (hasCompletedFirstCheck) return;
-    if (!data || data.risk.level === 'red') return;
-    const timer = setTimeout(() => {
-      markFirstCheckComplete();
-      Animated.sequence([
-        Animated.timing(toastOpacity, { toValue: 1, duration: 300, useNativeDriver: true }),
-        Animated.delay(2400),
-        Animated.timing(toastOpacity, { toValue: 0, duration: 400, useNativeDriver: true }),
-      ]).start();
-    }, 900);
+    if (hasCompletedFirstCheck || !data || data.risk.level === 'red') return;
+    const timer = setTimeout(markFirstCheckComplete, 900);
     return () => clearTimeout(timer);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, hasCompletedFirstCheck, markFirstCheckComplete]);
 
-  // ── Auto-save ──────────────────────────────────────────────────────────────
-  useEffect(() => {
-    if (!data || !user || !selectedDate || selectedHour === null || !checkType) return;
+  const saveCurrentCheck = useCallback(async () => {
+    if (!data || !user || !selectedDate || selectedHour === null || !checkType) {
+      setSaveStatus('failed');
+      return;
+    }
 
     const schedule = buildFlightSchedule(selectedDate, selectedHour, checkType);
     const persistedStatus = toPersistedFlightStatus(data.risk.level);
-
     const saveKey = [
       user.id,
       data.center.latitude.toFixed(5),
@@ -140,54 +224,58 @@ export default function SummaryScreen() {
       data.risk.lastUpdatedAt ?? '',
     ].join('|');
 
-    void saveFlightOnce(saveKey, async () => {
-      try {
-        const res = await api.post('/flights', {
-          userId:            user.id,
-          status:            persistedStatus,
-          checkType:         schedule.checkType,
-          centerLat:         data.center.latitude,
-          centerLon:         data.center.longitude,
-          radiusM:           data.radius,
-          locationName:      data.weather.locationName || null,
-          flightDate:        schedule.flightDate.toISOString(),
-          permittedAltitude: data.flightParams.recommendedAltitude ?? null,
-          log: {
-            schemaVersion: 1,
-            parameters: data.parameters,
-            weatherSnapshot: {
-              temperature:      data.weather.temperature,
-              condition:        data.weather.condition,
-              windSpeed:        data.weather.windSpeed,
-              windDirection:    data.weather.windDirection ?? null,
-              visibility:       data.weather.visibility,
-              humidity:         data.weather.humidity ?? null,
-              weatherAvailable: data.weather.weatherAvailable ?? true,
-            },
-            riskResult: {
-              level:             data.risk.level,
-              reasons:           data.risk.reasons,
-              dataCompleteness:  data.risk.dataCompleteness,
-              airspaceCategory:  data.airspaceCategory,
-              ...(data.risk.kind === 'override'
-                ? { triggeredOverride: data.risk.triggeredOverride }
-                : { score: data.risk.score }
-              ),
-            },
-          },
-        });
+    saveKeyRef.current = saveKey;
+    setSaveStatus('saving');
 
-        if (res.error) {
-          console.warn('[History] Auto-save failed:', res.error.message);
-          return false;
-        }
-        return true;
-      } catch (err) {
-        console.warn('[History] Auto-save error:', err);
-        return false;
-      }
-    });
-  }, []); // empty deps — run once on mount only
+    const result = await saveFlightOnce(saveKey, () => createFlightCheck({
+      userId: user.id,
+      status: persistedStatus,
+      checkType: schedule.checkType,
+      centerLat: data.center.latitude,
+      centerLon: data.center.longitude,
+      radiusM: data.radius,
+      locationName: data.weather.locationName || null,
+      flightDate: schedule.flightDate.toISOString(),
+      permittedAltitude: data.flightParams.recommendedAltitude ?? null,
+      log: {
+        schemaVersion: 1,
+        parameters: data.parameters,
+        weatherSnapshot: {
+          temperature: data.weather.temperature,
+          condition: data.weather.condition,
+          windSpeed: data.weather.windSpeed,
+          windDirection: data.weather.windDirection ?? null,
+          visibility: data.weather.visibility,
+          humidity: data.weather.humidity ?? null,
+          weatherAvailable: data.weather.weatherAvailable ?? true,
+        },
+        riskResult: {
+          level: data.risk.level,
+          reasons: data.risk.reasons,
+          dataCompleteness: data.risk.dataCompleteness,
+          airspaceCategory: data.airspaceCategory,
+          ...(data.risk.kind === 'override'
+            ? { triggeredOverride: data.risk.triggeredOverride }
+            : { score: data.risk.score }),
+        },
+      },
+    }));
+
+    if (result.status === 'failed') {
+      console.warn('[History] Auto-save failed:', result.error);
+      setSaveStatus('failed');
+      return;
+    }
+
+    setSavedRecord(result.value);
+    setSaveStatus('persisted');
+    setConfirmationError(null);
+    setConfirmationStatus(result.value.flightConfirmed ? 'confirmed' : 'idle');
+  }, [checkType, data, selectedDate, selectedHour, user]);
+
+  useEffect(() => {
+    void saveCurrentCheck();
+  }, [saveCurrentCheck]);
 
   if (!data || !selectedDate || selectedHour === null || !checkType) {
     return (
@@ -202,64 +290,66 @@ export default function SummaryScreen() {
     );
   }
 
-  const { risk, weather, flightParams } = data;
-
-  // ── Level-based display values ─────────────────────────────────────────────
-  const isGreen  = risk.level === 'green';
-  const isYellow = risk.level === 'yellow';
-  const isRed    = risk.level === 'red';
-
-  const verdictLabel =
-    isGreen  ? 'סביר שניתן לטוס' :
-    isYellow ? 'לא מומלץ לטוס'   :
-               'סיכון גבוה';
-
-  const verdictIcon =
-    isGreen  ? 'check-circle'    :
-    isYellow ? 'alert-triangle'  :
-               'x-circle';
-
-  const levelColor =
-    isGreen  ? colors.safe    :
-    isYellow ? colors.caution :
-               colors.unsafe;
-
-  const heroStyle =
-    isGreen  ? styles.decisionHeroGreen  :
-    isYellow ? styles.decisionHeroYellow :
-               styles.decisionHeroRed;
-
-  const verdictStyle =
-    isGreen  ? styles.verdictHeadlineGreen  :
-    isYellow ? styles.verdictHeadlineYellow :
-               styles.verdictHeadlineRed;
-
+  const { risk, flightParams } = data;
+  const verdict = verdictForLevel(risk.level);
+  const isRed = risk.level === 'red';
   const isForecast = !isSameDay(selectedDate, new Date());
-  const altitude   = flightParams.recommendedAltitude ?? 0;
+  const showPartialBanner = risk.dataCompleteness === 'partial' && risk.kind !== 'override';
+  const altitude = flightParams.recommendedAltitude ?? 0;
   const estMinutes = Math.ceil((flightParams.estimatedFlightTime ?? 1) / 60);
-  const batteries  = flightParams.batteriesRequired ?? 1;
+  const isConfirming = confirmationStatus === 'confirming';
+  const isConfirmed = confirmationStatus === 'confirmed' || savedRecord?.flightConfirmed === true;
+  const confirmationDisabled = saveStatus !== 'persisted' || !savedRecord?.id || isConfirming;
+  const confirmationLabel = isRed ? 'ביצעתי טיסה למרות ההמלצה' : 'יצאתי לטיסה';
 
-  // Weather availability — false means API failed and values are defaults
-  const weatherOk = weather.weatherAvailable !== false;
+  const confirmPersistedFlight = async () => {
+    if (
+      saveStatus !== 'persisted'
+      || !savedRecord?.id
+      || savedRecord.flightConfirmed
+      || confirmationInFlightRef.current
+    ) return;
 
-  const weatherIcon = getWeatherIonicon(weatherOk ? (weather.condition ?? '') : '');
-  const condLabel   = weatherOk
-    ? (weather.condition ? translateCondition(weather.condition) : 'בהיר')
-    : '—';
-  const windDir  = weatherOk ? windDirLabel(weather.windDirection) : null;
-  const windVal  = weatherOk ? `${Math.round(weather.windSpeed)} קמ"ש` : '—';
-  const visLabel = weatherOk
-    ? (weather.visibility >= 10_000
-        ? '10+ ק"מ'
-        : `${(weather.visibility / 1000).toFixed(1)} ק"מ`)
-    : '—';
-  const tempVal = weatherOk ? `${Math.round(weather.temperature)}°` : '—';
+    confirmationInFlightRef.current = true;
+    setConfirmationStatus('confirming');
+    setConfirmationError(null);
 
-  // Partial banner: suppress on override results — override is definitive regardless of data
-  const showPartialBanner =
-    risk.dataCompleteness === 'partial' && risk.kind !== 'override';
+    try {
+      const confirmedRecord = await confirmFlight(savedRecord.id, {
+        confirmedAgainstRecommendation: confirmedAgainstRecommendationForLevel(risk.level),
+      });
+      setSavedRecord(confirmedRecord);
+      setConfirmationStatus('confirmed');
+      if (saveKeyRef.current) updateSuccessfulSave(saveKeyRef.current, confirmedRecord);
+    } catch (error) {
+      console.warn('[Flights] Confirmation failed:', error);
+      setConfirmationStatus('failed');
+      setConfirmationError('לא הצלחנו לתעד את הטיסה. אפשר לנסות שוב.');
+    } finally {
+      confirmationInFlightRef.current = false;
+    }
+  };
 
-  const handleCheckAnotherArea = () => {
+  const handleConfirmationPress = () => {
+    if (confirmationDisabled || isConfirmed) return;
+
+    if (!isRed) {
+      void confirmPersistedFlight();
+      return;
+    }
+
+    Alert.alert(
+      'תיעוד טיסה בניגוד להמלצה',
+      'תוצאת הבדיקה הייתה ״אין לטוס בתנאים הנוכחיים״. האם לתעד שבכל זאת בוצעה טיסה?',
+      [
+        { text: 'ביטול', style: 'cancel' },
+        { text: 'כן, תעד את הטיסה', style: 'destructive', onPress: () => void confirmPersistedFlight() },
+      ],
+      { cancelable: true },
+    );
+  };
+
+  const handleNewCheck = () => {
     clearArea();
     clearAnalysis();
     router.replace('/(tabs)/planning');
@@ -268,317 +358,553 @@ export default function SummaryScreen() {
   return (
     <ScrollView
       style={[styles.container, { paddingTop: TOP_PAD }]}
-      contentContainerStyle={{ paddingBottom: 40 }}
+      contentContainerStyle={styles.scrollContent}
     >
-
-      {/* ── VERDICT ZONE ──────────────────────────────────────────────────── */}
-
-      {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+        <TouchableOpacity
+          onPress={() => router.back()}
+          style={styles.backButton}
+          accessibilityRole="button"
+          accessibilityLabel="חזרה"
+        >
           <Feather name="chevron-right" size={26} color={colors.graphite} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>הערכת סיכון</Text>
-        <View style={{ width: 36 }} />
+        <Text style={styles.headerTitle}>תוצאת בדיקת טיסה</Text>
+        <View style={styles.headerSpacer} />
       </View>
 
-      {/* Hero card: verdict → altitude [green/red] → reasons */}
-      <View style={[styles.decisionHero, heroStyle]}>
-        <Feather name={verdictIcon} size={48} color={levelColor} style={{ marginBottom: 10 }} />
-        <Text style={[styles.verdictHeadline, verdictStyle]}>{verdictLabel}</Text>
-
-        {/* Altitude shown in hero for green only.
-            Yellow: no altitude here (appears in params section below).
-            Red: block text only — no altitude permitted. */}
-        {isGreen && (
-          <Text style={[styles.altitudeLine, styles.altitudeLineGreen]}>
-            {`גובה מותר עד ${altitude} מ׳`}
-          </Text>
-        )}
-        {isRed && (
-          <Text style={[styles.altitudeLine, styles.altitudeLineRed]}>
-            אין גובה מאושר לטיסה
-          </Text>
-        )}
-
+      <View
+        style={[
+          styles.decisionHero,
+          { backgroundColor: verdict.backgroundColor, borderColor: verdict.color },
+        ]}
+        accessible
+        accessibilityLabel={`תוצאה כללית: ${verdict.label}`}
+      >
+        <Feather name={verdict.icon} size={48} color={verdict.color} />
+        <Text style={[styles.verdictHeadline, { color: verdict.color }]}>{verdict.label}</Text>
+        {risk.level === 'green' ? (
+          <Text style={styles.altitudeLine}>{`גובה מומלץ עד ${altitude} מ׳`}</Text>
+        ) : null}
+        {isRed ? <Text style={styles.altitudeLine}>אין גובה מאושר לטיסה</Text> : null}
         <View style={styles.reasonsList}>
-          {risk.reasons.map((reason, i) => (
-            <Text key={i} style={styles.reasonItem}>{reason}</Text>
+          {risk.reasons.map((reason, index) => (
+            <View key={`${reason}-${index}`} style={styles.reasonRow}>
+              <Feather name="info" size={14} color={colors.graphiteMid} />
+              <Text style={styles.reasonItem}>{reason}</Text>
+            </View>
           ))}
         </View>
       </View>
 
-      {/* Forecast banner — contextualizes when the verdict applies.
-          Stays near the hero so the user reads date/time alongside the verdict. */}
-      {isForecast && (
+      {isForecast ? (
         <View style={styles.forecastBanner}>
           <Feather name="calendar" size={15} color={colors.navy} />
           <Text style={styles.forecastText}>
             {'תחזית ל-'}
-            {selectedDate.toLocaleDateString('he-IL', { weekday: 'short', day: 'numeric', month: 'short' })}
+            {selectedDate.toLocaleDateString('he-IL', {
+              weekday: 'short',
+              day: 'numeric',
+              month: 'short',
+            })}
             {' בשעה '}
             {String(selectedHour).padStart(2, '0')}:00
           </Text>
         </View>
-      )}
+      ) : null}
 
-      {/* Zone badge — rendered only when real airspace classification is available.
-          Driven exclusively by data.airspaceCategory (from classifyAirspace in
-          analysis.tsx). Never derived from risk level.
-          AirspaceCategory values are a subset of ZoneType — cast is safe. */}
-      {data.airspaceCategory != null && (
+      {data.airspaceCategory ? (
         <View style={styles.zoneBadgeWrapper}>
           <ZoneBadge zoneType={data.airspaceCategory as ZoneType} size="lg" />
         </View>
-      )}
+      ) : null}
 
-      {/* ── OPERATIONAL DATA ──────────────────────────────────────────────── */}
-
-      {/* Weather block */}
-      <View style={styles.weatherBlock}>
-        <Text style={styles.weatherBlockHeader}>תנאי טיסה</Text>
-        {!weatherOk && (
-          <Text style={styles.weatherUnavailableNote}>נתוני מזג אוויר אינם זמינים</Text>
-        )}
-        <View style={styles.weatherPillsRow}>
-
-          <View style={styles.weatherPill}>
-            <Ionicons name={weatherIcon as any} size={20} color={colors.graphiteMid} />
-            <Text style={styles.weatherPillValue}>{condLabel}</Text>
-            <Text style={styles.weatherPillLabel}>שמיים</Text>
-          </View>
-
-          <View style={styles.weatherPillSep} />
-
-          <View style={styles.weatherPill}>
-            <Feather name="wind" size={18} color={colors.graphiteMid} />
-            <Text style={styles.weatherPillValue}>{windVal}</Text>
-            <Text style={styles.weatherPillLabel}>{windDir || 'רוח'}</Text>
-          </View>
-
-          <View style={styles.weatherPillSep} />
-
-          <View style={styles.weatherPill}>
-            <Feather name="eye" size={18} color={colors.graphiteMid} />
-            <Text style={styles.weatherPillValue}>{visLabel}</Text>
-            <Text style={styles.weatherPillLabel}>ראות</Text>
-          </View>
-
-          <View style={styles.weatherPillSep} />
-
-          <View style={styles.weatherPill}>
-            <Feather name="thermometer" size={18} color={colors.graphiteMid} />
-            <Text style={styles.weatherPillValue}>{tempVal}</Text>
-            <Text style={styles.weatherPillLabel}>טמפ׳</Text>
-          </View>
-
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>תוצאות הבדיקה</Text>
+        <View style={styles.parametersCard}>
+          {data.parameters.map((parameter, index) => (
+            <React.Fragment key={parameter.key}>
+              <ParameterRow parameter={parameter} />
+              {index < data.parameters.length - 1 ? <View style={styles.parameterDivider} /> : null}
+            </React.Fragment>
+          ))}
         </View>
       </View>
 
-      {/* Flight params grid: radius + estimated time */}
-      <View style={styles.grid}>
-        <View style={styles.card}>
-          <View style={[styles.cardIcon, { marginBottom: 8 }]}>
-            <Ionicons name="radio-button-on-outline" size={18} color="#0EA5E9" />
-          </View>
-          <Text style={styles.cardValue}>{`${data.radius} מ׳`}</Text>
-          <Text style={styles.cardLabel}>רדיוס</Text>
+      <View style={styles.flightDetailsRow}>
+        <View style={styles.flightDetail}>
+          <Text style={styles.flightDetailValue}>{`${data.radius} מ׳`}</Text>
+          <Text style={styles.flightDetailLabel}>רדיוס</Text>
         </View>
-
-        <View style={styles.card}>
-          <View style={[styles.cardIcon, { marginBottom: 8 }]}>
-            <Ionicons name="time-outline" size={18} color="#0EA5E9" />
-          </View>
-          <Text style={styles.cardValue}>{`${estMinutes} דק׳`}</Text>
-          <Text style={styles.cardLabel}>זמן משוער</Text>
+        <View style={styles.flightDetailDivider} />
+        <View style={styles.flightDetail}>
+          <Text style={styles.flightDetailValue}>{`${estMinutes} דק׳`}</Text>
+          <Text style={styles.flightDetailLabel}>זמן משוער</Text>
         </View>
+        {!isRed ? (
+          <>
+            <View style={styles.flightDetailDivider} />
+            <View style={styles.flightDetail}>
+              <Text style={styles.flightDetailValue}>{`${altitude} מ׳`}</Text>
+              <Text style={styles.flightDetailLabel}>גובה מומלץ</Text>
+            </View>
+          </>
+        ) : null}
       </View>
 
-      {/* Altitude limit — neutral constraint reference for green and yellow.
-          Not shown for red (no permitted altitude). */}
-      {!isRed && (
-        <View style={styles.paramRow}>
-          <View style={styles.cardIcon}>
-            <Ionicons name="trending-up-outline" size={18} color="#0EA5E9" />
-          </View>
-          <View style={styles.paramRowContent}>
-            <Text style={styles.paramRowLabel}>מגבלת גובה</Text>
-            <Text style={styles.paramRowValue}>{`${altitude} מ׳`}</Text>
-          </View>
-        </View>
-      )}
-
-      {/* Batteries */}
-      <View style={styles.paramRow}>
-        <View style={styles.cardIcon}>
-          <Ionicons name="battery-full-outline" size={18} color="#0EA5E9" />
-        </View>
-        <View style={styles.paramRowContent}>
-          <Text style={styles.paramRowLabel}>סוללות נדרשות</Text>
-          <Text style={styles.paramRowValue}>{batteries}</Text>
-        </View>
-      </View>
-
-      {/* ── DATA QUALITY ──────────────────────────────────────────────────── */}
-
-      {/* Partial data notice — positioned after operational data so it qualifies
-          the data the user just reviewed rather than pre-qualifying the verdict.
-          Suppressed on override results (override is definitive, completeness is irrelevant). */}
-      {showPartialBanner && (
+      {showPartialBanner ? (
         <View style={styles.partialBanner}>
-          <Ionicons name="warning-outline" size={16} color="#92400E" />
+          <Feather name="alert-triangle" size={16} color={colors.caution} />
           <Text style={styles.partialText}>
             ההערכה מבוססת על הנתונים הזמינים. חלק מהפרמטרים לא נבדקו.
           </Text>
         </View>
-      )}
+      ) : null}
 
-      {/* ── PRE-FLIGHT ACTION ─────────────────────────────────────────────── */}
-
-      {/* NOTAM reminder — static, always shown.
-          Action verb leads. Supporting context is subordinate.
-          Entire card is tappable. Navigates to /notam (NOTAM Decoder). */}
-      <TouchableOpacity
-        style={styles.notamReminder}
-        onPress={() => router.navigate('/(tabs)/notam')}
-        activeOpacity={0.75}
-      >
-        <View style={styles.notamReminderLeft}>
-          <View style={styles.notamIconBubble}>
-            <Feather name="radio" size={16} color={colors.navy} />
-          </View>
-          <View style={styles.notamTextBlock}>
-            <Text style={styles.notamReminderAction}>בדוק NOTAM לפני הטיסה</Text>
-            <Text style={styles.notamReminderContext}>יש לבדוק לפני כל טיסה</Text>
-          </View>
+      {explanation ? (
+        <View style={styles.explanationCard}>
+          <Text style={styles.explanationLabel}>הקשר נוסף — נוצר ב-AI</Text>
+          <Text style={styles.explanationBody}>{explanation}</Text>
         </View>
-        <Feather name="chevron-left" size={18} color={colors.navy} />
-      </TouchableOpacity>
+      ) : null}
 
-      {/* ── SUPPLEMENTARY CONTEXT ─────────────────────────────────────────── */}
-
-      {/* LLM explanation — faint separator marks the transition from functional
-          content to supplementary context. Clearly labeled as AI-generated. */}
-      {explanation && (
-        <>
-          <View style={styles.sectionDivider} />
-          <View style={styles.explanationCard}>
-            <Text style={styles.explanationLabel}>הקשר נוסף — נוצר ב-AI</Text>
-            <Text style={styles.explanationBody}>{explanation}</Text>
-            <Text style={styles.explanationDisclaimer}>
-              הסבר זה הוא הסברי בלבד. המערכת מעריכה סיכון — אינה מכריעה בחוקיות הטיסה.
-            </Text>
-          </View>
-        </>
-      )}
-
-      {/* ── DISCLAIMER + ACTION ───────────────────────────────────────────── */}
-
-      {/* Non-authoritative disclaimer — positioned above the action button so
-          it contextualizes the action the user is about to take, not the verdict. */}
-      <View style={styles.disclaimerBanner}>
-        <Feather name="info" size={14} color={colors.graphiteMid} />
-        <Text style={styles.disclaimerText}>
-          זוהי הערכת סיכון בלבד ואינה החלטה סמכותית. האחריות על ההחלטה הסופית היא של המפעיל.
-        </Text>
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>מה נשאר באחריותך</Text>
+        <View style={styles.responsibilityCard}>
+          {RESPONSIBILITIES.map((item) => (
+            <View key={item} style={styles.responsibilityRow}>
+              <Feather name="check-square" size={17} color={colors.navyMid} />
+              <Text style={styles.responsibilityText}>{item}</Text>
+            </View>
+          ))}
+        </View>
+        <View style={styles.disclaimerBanner}>
+          <Feather name="info" size={15} color={colors.graphiteMid} />
+          <Text style={styles.disclaimerText}>
+            הנתונים מבוססים על המידע שהיה זמין בזמן הבדיקה. התנאים עשויים להשתנות, וההחלטה הסופית על ההמראה היא באחריות המטיס.
+          </Text>
+        </View>
       </View>
 
-      <View style={styles.actions}>
+      <View style={styles.persistenceArea}>
+        {saveStatus === 'saving' ? (
+          <View style={styles.persistenceMessage} accessibilityLiveRegion="polite">
+            <ActivityIndicator size="small" color={colors.navy} />
+            <Text style={styles.persistenceMessageText}>שומר את תוצאות הבדיקה...</Text>
+          </View>
+        ) : null}
+
+        {saveStatus === 'failed' ? (
+          <View style={styles.saveErrorBox} accessibilityLiveRegion="assertive">
+            <View style={styles.persistenceMessage}>
+              <Feather name="alert-circle" size={17} color={colors.unsafe} />
+              <Text style={styles.saveErrorText}>לא הצלחנו לשמור את תוצאות הבדיקה.</Text>
+            </View>
+            <TouchableOpacity
+              style={styles.retrySaveButton}
+              onPress={() => void saveCurrentCheck()}
+              accessibilityRole="button"
+              accessibilityLabel="נסה לשמור שוב"
+            >
+              <Text style={styles.retrySaveText}>נסה לשמור שוב</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
+        {isConfirmed ? (
+          <View style={styles.confirmedBox} accessibilityLiveRegion="polite">
+            <Feather name="check-circle" size={20} color={colors.safe} />
+            <View style={styles.confirmedTextBlock}>
+              <Text style={styles.confirmedText}>הטיסה נוספה להיסטוריה ✓</Text>
+              {isRed ? <Text style={styles.againstRecommendationText}>בוצעה למרות ההמלצה</Text> : null}
+            </View>
+          </View>
+        ) : (
+          <>
+            <TouchableOpacity
+              style={[
+                styles.confirmButton,
+                isRed && styles.redConfirmButton,
+                confirmationDisabled && styles.disabledButton,
+              ]}
+              onPress={handleConfirmationPress}
+              disabled={confirmationDisabled}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel={confirmationLabel}
+              accessibilityState={{ disabled: confirmationDisabled, busy: isConfirming }}
+            >
+              {isConfirming ? <ActivityIndicator size="small" color={colors.surface} /> : null}
+              <Text style={styles.confirmButtonText}>
+                {isConfirming ? 'מתעד את הטיסה...' : confirmationLabel}
+              </Text>
+            </TouchableOpacity>
+            {confirmationError ? (
+              <Text style={styles.confirmationError} accessibilityLiveRegion="assertive">
+                {confirmationError}
+              </Text>
+            ) : null}
+          </>
+        )}
+
         <TouchableOpacity
-          style={styles.confirmBtn}
-          onPress={handleCheckAnotherArea}
-          activeOpacity={0.85}
+          style={styles.newCheckButton}
+          onPress={handleNewCheck}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel="בדיקה חדשה"
         >
-          <Text style={styles.confirmBtnText}>בדוק אזור אחר</Text>
+          <Feather name="refresh-cw" size={17} color={colors.navy} />
+          <Text style={styles.newCheckButtonText}>בדיקה חדשה</Text>
         </TouchableOpacity>
       </View>
-
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container:  { flex: 1, backgroundColor: colors.bg },
-
-  // ── Header
-  header:      { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 14 },
-  backBtn:     { width: 36, height: 36, justifyContent: 'center' },
-  headerTitle: { fontFamily: 'DMSans_700Bold', fontSize: 18, color: colors.graphite },
-
-  // ── Hero card
-  decisionHero:         { marginHorizontal: 16, marginBottom: 10, borderRadius: 20, padding: 28, borderWidth: 1.5, alignItems: 'center' },
-  decisionHeroGreen:    { backgroundColor: colors.safeLight,    borderColor: colors.safe },
-  decisionHeroYellow:   { backgroundColor: colors.cautionLight, borderColor: colors.caution },
-  decisionHeroRed:      { backgroundColor: colors.unsafeLight,  borderColor: colors.unsafe },
-  verdictHeadline:      { fontFamily: 'DMSans_700Bold', fontSize: 34, letterSpacing: -0.5, marginTop: 4, marginBottom: 16, textAlign: 'center' },
-  verdictHeadlineGreen: { color: colors.safe },
-  verdictHeadlineYellow:{ color: colors.caution },
-  verdictHeadlineRed:   { color: colors.unsafe },
-  altitudeLine:         { fontFamily: 'DMSans_700Bold', fontSize: 20, marginBottom: 12 },
-  altitudeLineGreen:    { color: colors.safe },
-  altitudeLineRed:      { color: colors.graphite },
-  reasonsList:          { gap: 6, alignSelf: 'stretch' },
-  reasonItem:           { fontFamily: 'DMSans_400Regular', fontSize: 14, color: colors.graphiteMid, textAlign: 'right', paddingHorizontal: 8 },
-
-  // ── Zone badge
-  zoneBadgeWrapper: { marginHorizontal: 16, marginTop: 6, marginBottom: 12 },
-
-  // ── Forecast banner
-  forecastBanner: { flexDirection: 'row-reverse', alignItems: 'center', gap: 8, backgroundColor: '#EEF4FF', borderRadius: 12, padding: 12, marginHorizontal: 16, marginTop: 4, marginBottom: 12 },
-  forecastText:   { fontFamily: 'DMSans_500Medium', fontSize: 13, color: colors.navy, textAlign: 'right', flex: 1 },
-
-  // ── Weather block
-  weatherBlock:            { marginHorizontal: 16, marginTop: 6, marginBottom: 12, backgroundColor: '#FFFFFF', borderRadius: 16, padding: 16, borderWidth: 1, borderColor: '#E2E8F0', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.06, shadowRadius: 6, elevation: 2 },
-  weatherBlockHeader:      { fontFamily: 'DMSans_700Bold', fontSize: 11, color: '#94A3B8', letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 14, textAlign: 'right' },
-  weatherUnavailableNote:  { fontFamily: 'DMSans_400Regular', fontSize: 12, color: '#94A3B8', marginBottom: 10, textAlign: 'center' },
-  weatherPillsRow:         { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  weatherPill:             { flex: 1, alignItems: 'center', gap: 5 },
-  weatherPillSep:          { width: 1, height: 36, backgroundColor: '#E2E8F0' },
-  weatherPillValue:        { fontFamily: 'DMSans_700Bold', fontSize: 14, color: '#1E293B', textAlign: 'center' },
-  weatherPillLabel:        { fontFamily: 'DMSans_400Regular', fontSize: 10, color: '#94A3B8', textAlign: 'center', letterSpacing: 0.2 },
-
-  // ── Flight params grid
-  grid:     { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginHorizontal: 16, marginBottom: 12 },
-  card:     { width: '47.5%', backgroundColor: '#FFFFFF', borderRadius: 16, padding: 16, minHeight: 100, justifyContent: 'space-between', borderWidth: 1, borderColor: '#E2E8F0', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.06, shadowRadius: 6, elevation: 2 },
-  cardIcon:  { width: 36, height: 36, borderRadius: 10, backgroundColor: '#EFF6FF', alignItems: 'center', justifyContent: 'center' },
-  cardValue: { fontFamily: 'DMSans_700Bold', fontSize: 22, color: '#1E293B', marginBottom: 2, textAlign: 'right' },
-  cardLabel: { fontFamily: 'DMSans_400Regular', fontSize: 11, color: '#94A3B8', letterSpacing: 0.5, textTransform: 'uppercase', textAlign: 'right' },
-
-  // ── Param rows (altitude limit + batteries — shared style)
-  // Layout: row-reverse so icon (cardIcon) sits on the right (RTL leading), content stacked left.
-  // Mirrors the grid card family: same border, shadow, padding, icon bubble, value font, label font.
-  paramRow:        { backgroundColor: '#FFFFFF', marginHorizontal: 16, borderRadius: 16, padding: 16, flexDirection: 'row-reverse', alignItems: 'center', gap: 12, marginBottom: 12, borderWidth: 1, borderColor: '#E2E8F0', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.06, shadowRadius: 6, elevation: 2 },
-  paramRowContent: { flex: 1 },
-  paramRowLabel:   { fontFamily: 'DMSans_400Regular', fontSize: 11, color: '#94A3B8', letterSpacing: 0.5, textTransform: 'uppercase', marginBottom: 4, textAlign: 'right' },
-  paramRowValue:   { fontFamily: 'DMSans_700Bold', fontSize: 22, color: '#1E293B', textAlign: 'right' },
-
-  // ── Partial data banner
-  partialBanner: { flexDirection: 'row-reverse', alignItems: 'flex-start', gap: 8, paddingHorizontal: 14, paddingVertical: 12, backgroundColor: '#FFFBEB', borderRadius: 10, borderWidth: 1, borderColor: '#FCD34D', marginHorizontal: 16, marginBottom: 16 },
-  partialText:   { fontFamily: 'DMSans_400Regular', fontSize: 12, color: '#92400E', flex: 1, lineHeight: 18, textAlign: 'right' },
-
-  // ── NOTAM reminder
-  notamReminder:       { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', marginHorizontal: 16, marginTop: 4, marginBottom: 20, paddingHorizontal: 16, paddingVertical: 14, backgroundColor: '#EEF4FF', borderRadius: 16, borderWidth: 1, borderColor: '#C7D9F8' },
-  notamReminderLeft:   { flexDirection: 'row-reverse', alignItems: 'center', gap: 12, flex: 1 },
-  notamIconBubble:     { width: 36, height: 36, borderRadius: 10, backgroundColor: '#DBEAFE', alignItems: 'center', justifyContent: 'center' },
-  notamTextBlock:      { flex: 1 },
-  notamReminderAction: { fontFamily: 'DMSans_700Bold', fontSize: 15, color: colors.navy, marginBottom: 2, textAlign: 'right' },
-  notamReminderContext:{ fontFamily: 'DMSans_400Regular', fontSize: 12, color: colors.graphiteMid, textAlign: 'right' },
-
-  // ── Section divider (before supplementary content)
-  sectionDivider: { height: 1, backgroundColor: '#E2E8F0', marginHorizontal: 16, marginVertical: 12 },
-
-  // ── LLM explanation — annotation style: left border only, no card background.
-  // Visually minimal so it reads as supplementary prose, not a decision card.
-  // Clearly distinct from the disclaimer banner below it.
-  explanationCard:       { marginHorizontal: 16, marginBottom: 20, paddingRight: 14, borderRightWidth: 2, borderRightColor: '#CBD5E1' },
-  explanationLabel:      { fontFamily: 'DMSans_700Bold', fontSize: 11, color: '#94A3B8', letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 8, textAlign: 'right' },
-  explanationBody:       { fontFamily: 'DMSans_400Regular', fontSize: 13, color: colors.graphiteMid, lineHeight: 21, marginBottom: 8, textAlign: 'right' },
-  explanationDisclaimer: { fontFamily: 'DMSans_400Regular', fontSize: 11, color: colors.graphiteLight, lineHeight: 16, textAlign: 'right' },
-
-  // ── Disclaimer + action
-  disclaimerBanner: { flexDirection: 'row-reverse', alignItems: 'flex-start', gap: 8, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: '#F8FAFC', borderRadius: 10, borderWidth: 1, borderColor: '#E2E8F0', marginHorizontal: 16, marginBottom: 12, marginTop: 4 },
-  disclaimerText:   { fontFamily: 'DMSans_400Regular', fontSize: 12, color: colors.graphiteMid, flex: 1, lineHeight: 18, textAlign: 'right' },
-  actions:          { paddingHorizontal: 16, gap: 10 },
-  confirmBtn:       { backgroundColor: colors.navy, paddingVertical: 20, borderRadius: 18, alignItems: 'center' },
-  confirmBtnText:   { fontFamily: 'DMSans_700Bold', fontSize: 18, color: '#fff' },
+  container: { flex: 1, backgroundColor: colors.bg },
+  scrollContent: { paddingBottom: 44 },
+  header: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  backButton: { width: 36, height: 36, alignItems: 'flex-end', justifyContent: 'center' },
+  headerTitle: {
+    flex: 1,
+    fontFamily: 'DMSans_700Bold',
+    fontSize: 18,
+    color: colors.graphite,
+    textAlign: 'center',
+  },
+  headerSpacer: { width: 36 },
+  decisionHero: {
+    marginHorizontal: 16,
+    marginBottom: 12,
+    borderRadius: 20,
+    paddingHorizontal: 20,
+    paddingVertical: 26,
+    borderWidth: 1.5,
+    alignItems: 'center',
+  },
+  verdictHeadline: {
+    fontFamily: 'DMSans_700Bold',
+    fontSize: 30,
+    lineHeight: 38,
+    marginTop: 10,
+    marginBottom: 12,
+    textAlign: 'center',
+  },
+  altitudeLine: {
+    fontFamily: 'DMSans_700Bold',
+    fontSize: 17,
+    color: colors.graphite,
+    textAlign: 'center',
+    marginBottom: 12,
+  },
+  reasonsList: { alignSelf: 'stretch', gap: 7 },
+  reasonRow: { flexDirection: 'row-reverse', alignItems: 'flex-start', gap: 7 },
+  reasonItem: {
+    flex: 1,
+    fontFamily: 'DMSans_400Regular',
+    fontSize: 14,
+    lineHeight: 20,
+    color: colors.graphiteMid,
+    textAlign: 'right',
+  },
+  forecastBanner: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.skyBlueLight,
+    borderRadius: 12,
+    padding: 12,
+    marginHorizontal: 16,
+    marginBottom: 12,
+  },
+  forecastText: {
+    flex: 1,
+    fontFamily: 'DMSans_500Medium',
+    fontSize: 13,
+    color: colors.navy,
+    textAlign: 'right',
+  },
+  zoneBadgeWrapper: { marginHorizontal: 16, marginBottom: 16 },
+  section: { marginHorizontal: 16, marginBottom: 18 },
+  sectionTitle: {
+    fontFamily: 'DMSans_700Bold',
+    fontSize: 20,
+    color: colors.graphite,
+    textAlign: 'right',
+    marginBottom: 10,
+  },
+  parametersCard: {
+    backgroundColor: colors.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    overflow: 'hidden',
+  },
+  parameterRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'flex-start',
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+  },
+  parameterIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  parameterContent: { flex: 1, minWidth: 0 },
+  parameterHeadingRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  parameterLabel: {
+    flex: 1,
+    fontFamily: 'DMSans_700Bold',
+    fontSize: 15,
+    color: colors.graphite,
+    textAlign: 'right',
+  },
+  parameterValue: {
+    flexShrink: 1,
+    fontFamily: 'DMSans_500Medium',
+    fontSize: 14,
+    color: colors.graphite,
+    textAlign: 'left',
+  },
+  parameterStatusRow: { alignItems: 'flex-end', marginTop: 7 },
+  statusPill: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: 9,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+  },
+  statusText: { fontFamily: 'DMSans_500Medium', fontSize: 12 },
+  parameterExplanation: {
+    fontFamily: 'DMSans_400Regular',
+    fontSize: 12,
+    lineHeight: 18,
+    color: colors.graphiteMid,
+    textAlign: 'right',
+    marginTop: 7,
+  },
+  parameterDivider: { height: 1, backgroundColor: colors.border, marginHorizontal: 14 },
+  flightDetailsRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'stretch',
+    marginHorizontal: 16,
+    marginBottom: 16,
+    paddingVertical: 14,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 14,
+  },
+  flightDetail: { flex: 1, alignItems: 'center', paddingHorizontal: 6 },
+  flightDetailValue: {
+    fontFamily: 'DMSans_700Bold',
+    fontSize: 16,
+    color: colors.graphite,
+    textAlign: 'center',
+  },
+  flightDetailLabel: {
+    fontFamily: 'DMSans_400Regular',
+    fontSize: 11,
+    color: colors.graphiteLight,
+    textAlign: 'center',
+    marginTop: 3,
+  },
+  flightDetailDivider: { width: 1, backgroundColor: colors.border },
+  partialBanner: {
+    flexDirection: 'row-reverse',
+    alignItems: 'flex-start',
+    gap: 8,
+    padding: 12,
+    backgroundColor: colors.cautionLight,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.caution,
+    marginHorizontal: 16,
+    marginBottom: 16,
+  },
+  partialText: {
+    flex: 1,
+    fontFamily: 'DMSans_400Regular',
+    fontSize: 12,
+    lineHeight: 18,
+    color: colors.graphiteMid,
+    textAlign: 'right',
+  },
+  explanationCard: {
+    marginHorizontal: 16,
+    marginBottom: 20,
+    paddingRight: 14,
+    borderRightWidth: 2,
+    borderRightColor: colors.border,
+  },
+  explanationLabel: {
+    fontFamily: 'DMSans_700Bold',
+    fontSize: 11,
+    color: colors.graphiteLight,
+    marginBottom: 7,
+    textAlign: 'right',
+  },
+  explanationBody: {
+    fontFamily: 'DMSans_400Regular',
+    fontSize: 13,
+    lineHeight: 20,
+    color: colors.graphiteMid,
+    textAlign: 'right',
+  },
+  responsibilityCard: {
+    backgroundColor: colors.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 14,
+    gap: 12,
+  },
+  responsibilityRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'flex-start',
+    gap: 9,
+  },
+  responsibilityText: {
+    flex: 1,
+    fontFamily: 'DMSans_400Regular',
+    fontSize: 14,
+    lineHeight: 20,
+    color: colors.graphite,
+    textAlign: 'right',
+  },
+  disclaimerBanner: {
+    flexDirection: 'row-reverse',
+    alignItems: 'flex-start',
+    gap: 8,
+    padding: 12,
+    backgroundColor: colors.surfaceElevated,
+    borderRadius: 10,
+    marginTop: 10,
+  },
+  disclaimerText: {
+    flex: 1,
+    fontFamily: 'DMSans_400Regular',
+    fontSize: 12,
+    lineHeight: 18,
+    color: colors.graphiteMid,
+    textAlign: 'right',
+  },
+  persistenceArea: { paddingHorizontal: 16, gap: 10 },
+  persistenceMessage: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  persistenceMessageText: {
+    fontFamily: 'DMSans_500Medium',
+    fontSize: 13,
+    color: colors.graphiteMid,
+    textAlign: 'right',
+  },
+  saveErrorBox: {
+    padding: 12,
+    gap: 10,
+    backgroundColor: colors.unsafeLight,
+    borderRadius: 12,
+  },
+  saveErrorText: {
+    fontFamily: 'DMSans_500Medium',
+    fontSize: 13,
+    color: colors.unsafe,
+    textAlign: 'right',
+  },
+  retrySaveButton: { alignSelf: 'center', paddingHorizontal: 12, paddingVertical: 6 },
+  retrySaveText: {
+    fontFamily: 'DMSans_700Bold',
+    fontSize: 14,
+    color: colors.navy,
+  },
+  confirmButton: {
+    minHeight: 56,
+    borderRadius: 16,
+    backgroundColor: colors.navy,
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 18,
+    paddingVertical: 15,
+  },
+  redConfirmButton: { backgroundColor: colors.unsafe },
+  disabledButton: { opacity: 0.45 },
+  confirmButtonText: {
+    flexShrink: 1,
+    fontFamily: 'DMSans_700Bold',
+    fontSize: 17,
+    color: colors.surface,
+    textAlign: 'center',
+  },
+  confirmationError: {
+    fontFamily: 'DMSans_500Medium',
+    fontSize: 13,
+    lineHeight: 19,
+    color: colors.unsafe,
+    textAlign: 'center',
+  },
+  confirmedBox: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 9,
+    padding: 15,
+    borderRadius: 14,
+    backgroundColor: colors.safeLight,
+    borderWidth: 1,
+    borderColor: colors.safe,
+  },
+  confirmedTextBlock: { flexShrink: 1 },
+  confirmedText: {
+    fontFamily: 'DMSans_700Bold',
+    fontSize: 15,
+    color: colors.safe,
+    textAlign: 'right',
+  },
+  againstRecommendationText: {
+    fontFamily: 'DMSans_500Medium',
+    fontSize: 12,
+    color: colors.unsafe,
+    textAlign: 'right',
+    marginTop: 3,
+  },
+  newCheckButton: {
+    minHeight: 50,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.navy,
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 18,
+    paddingVertical: 13,
+  },
+  newCheckButtonText: {
+    fontFamily: 'DMSans_700Bold',
+    fontSize: 16,
+    color: colors.navy,
+  },
 });
