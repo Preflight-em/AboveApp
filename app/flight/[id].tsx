@@ -214,6 +214,22 @@ export default function FlightDetailScreen() {
   const verdictReason = flight.log?.safetyResult?.reason as string | undefined;
   const requiresNotamRevalidation = flight.log?.safetyResult?.requiresNotamRevalidation === true;
 
+  // Confirmation state — read from the persisted record. Legacy rows without
+  // these fields are treated as unconfirmed (no banner shown).
+  const flightConfirmed = flight.flightConfirmed === true || flight.flight_confirmed === true;
+  const confirmedAgainst =
+    isDenied &&
+    (flight.confirmedAgainstRecommendation === true || flight.confirmed_against_recommendation === true);
+  const confirmedAtRaw = flight.flightConfirmedAt ?? flight.flight_confirmed_at ?? null;
+  const confirmedAtStr = confirmedAtRaw
+    ? (() => {
+        const d = new Date(confirmedAtRaw);
+        return isNaN(d.getTime())
+          ? null
+          : d.toLocaleDateString('he-IL', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+      })()
+    : null;
+
   const checkDateStr = (() => {
     const raw = isPlanned ? flight.flightDate : flight.createdAt;
     if (!raw) return null;
@@ -293,6 +309,25 @@ export default function FlightDetailScreen() {
                                 'הטיסה אינה מאושרת בתנאים שנשמרו'
                   )}
                 </Text>
+              </View>
+            </View>
+          )}
+
+          {/* Flight-confirmation banner — only for records the user confirmed */}
+          {flightConfirmed && (
+            <View style={[styles.confirmedBanner, confirmedAgainst && styles.confirmedBannerAgainst]}>
+              <Feather
+                name={confirmedAgainst ? 'alert-triangle' : 'check-circle'}
+                size={18}
+                color={confirmedAgainst ? colors.unsafe : colors.safe}
+              />
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={[styles.confirmedBannerTitle, confirmedAgainst && styles.confirmedBannerTitleAgainst]}>
+                  {confirmedAgainst ? 'בוצעה למרות ההמלצה' : 'טיסה בוצעה'}
+                </Text>
+                {confirmedAtStr && (
+                  <Text style={styles.confirmedBannerSub}>{`תועדה ב-${confirmedAtStr}`}</Text>
+                )}
               </View>
             </View>
           )}
@@ -448,6 +483,12 @@ const styles = StyleSheet.create({
   verdictLabelCaution: { color: colors.caution },
   verdictLabelDenied:  { color: colors.unsafe },
   verdictReason:       { fontFamily: 'DMSans_400Regular', fontSize: 13, color: colors.graphiteMid },
+
+  confirmedBanner:            { flexDirection: 'row', alignItems: 'flex-start', gap: 10, backgroundColor: colors.safeLight, borderRadius: 12, padding: 12, marginBottom: 12, borderWidth: 1, borderColor: colors.safe },
+  confirmedBannerAgainst:     { backgroundColor: colors.unsafeLight, borderColor: colors.unsafe },
+  confirmedBannerTitle:       { fontFamily: 'DMSans_700Bold', fontSize: 15, color: colors.safe, textAlign: 'right' },
+  confirmedBannerTitleAgainst:{ color: colors.unsafe },
+  confirmedBannerSub:         { fontFamily: 'DMSans_400Regular', fontSize: 12, color: colors.graphiteMid, textAlign: 'right' },
 
   notamWarning:     { flexDirection: 'row', alignItems: 'flex-start', gap: 8, backgroundColor: colors.cautionLight, borderRadius: 12, padding: 12, marginBottom: 12, borderWidth: 1, borderColor: colors.caution },
   notamWarningText: { fontFamily: 'DMSans_400Regular', fontSize: 12, color: colors.graphite, flex: 1 },

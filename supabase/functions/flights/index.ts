@@ -21,7 +21,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { CORS, json } from "../_shared/cors.ts";
-import { decideFlightConfirmation } from "./confirmation.ts";
+import { decideFlightConfirmation, parseConfirmedOnly } from "./confirmation.ts";
 
 const VALID_STATUSES = new Set([
   "SAFE_TO_FLY",
@@ -73,9 +73,9 @@ Deno.serve(async (req: Request) => {
 
   const url = new URL(req.url);
   const db  = getAdmin();
-  const confirmedOnly =
-    url.searchParams.get("confirmedOnly") === "true" ||
-    url.searchParams.get("flightConfirmed") === "true";
+  // When true, count/list queries filter `flight_confirmed = true` on the
+  // database before returning — see parseConfirmedOnly for the contract.
+  const confirmedOnly = parseConfirmedOnly(url.searchParams);
 
   // ── POST /flights ──────────────────────────────────────────────────────────
   if (req.method === "POST") {

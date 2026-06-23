@@ -301,6 +301,11 @@ export default function SummaryScreen() {
   const isConfirmed = confirmationStatus === 'confirmed' || savedRecord?.flightConfirmed === true;
   const confirmationDisabled = saveStatus !== 'persisted' || !savedRecord?.id || isConfirming;
   const confirmationLabel = isRed ? 'ביצעתי טיסה למרות ההמלצה' : 'יצאתי לטיסה';
+  // Post-confirmation copy — red is recorded honestly as "against recommendation".
+  const successTitle = isRed ? 'הטיסה תועדה' : 'הטיסה תועדה בהצלחה';
+  const successDescription = isRed
+    ? 'הטיסה נשמרה כטיסה שבוצעה למרות ההמלצה.'
+    : 'היא נוספה להיסטוריית הטיסות שלך.';
 
   const confirmPersistedFlight = async () => {
     if (
@@ -353,6 +358,20 @@ export default function SummaryScreen() {
     clearArea();
     clearAnalysis();
     router.replace('/(tabs)/planning');
+  };
+
+  // Post-confirmation navigation. These only move between existing screens —
+  // they never create or confirm another record.
+  const handleGoHome = () => {
+    clearArea();
+    clearAnalysis();
+    router.replace('/(tabs)');
+  };
+
+  const handleViewConfirmedHistory = () => {
+    clearArea();
+    clearAnalysis();
+    router.replace('/(tabs)/log?mode=confirmed');
   };
 
   return (
@@ -512,12 +531,41 @@ export default function SummaryScreen() {
         ) : null}
 
         {isConfirmed ? (
-          <View style={styles.confirmedBox} accessibilityLiveRegion="polite">
-            <Feather name="check-circle" size={20} color={colors.safe} />
-            <View style={styles.confirmedTextBlock}>
-              <Text style={styles.confirmedText}>הטיסה נוספה להיסטוריה ✓</Text>
-              {isRed ? <Text style={styles.againstRecommendationText}>בוצעה למרות ההמלצה</Text> : null}
-            </View>
+          <View
+            style={[styles.successBox, isRed && styles.successBoxRed]}
+            accessibilityLiveRegion="polite"
+          >
+            <Feather
+              name={isRed ? 'alert-triangle' : 'check-circle'}
+              size={30}
+              color={isRed ? colors.unsafe : colors.safe}
+            />
+            <Text style={[styles.successTitle, isRed && styles.successTitleRed]}>
+              {successTitle}
+            </Text>
+            <Text style={styles.successDescription}>{successDescription}</Text>
+
+            <TouchableOpacity
+              style={styles.homeButton}
+              onPress={handleGoHome}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="חזרה למסך הבית"
+            >
+              <Feather name="home" size={18} color={colors.surface} />
+              <Text style={styles.homeButtonText}>חזרה למסך הבית</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.historyButton}
+              onPress={handleViewConfirmedHistory}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="צפייה בהיסטוריית הטיסות"
+            >
+              <Feather name="list" size={17} color={colors.navy} />
+              <Text style={styles.historyButtonText}>צפייה בהיסטוריית הטיסות</Text>
+            </TouchableOpacity>
           </View>
         ) : (
           <>
@@ -544,19 +592,19 @@ export default function SummaryScreen() {
                 {confirmationError}
               </Text>
             ) : null}
+
+            <TouchableOpacity
+              style={styles.newCheckButton}
+              onPress={handleNewCheck}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="בדיקה חדשה"
+            >
+              <Feather name="refresh-cw" size={17} color={colors.navy} />
+              <Text style={styles.newCheckButtonText}>בדיקה חדשה</Text>
+            </TouchableOpacity>
           </>
         )}
-
-        <TouchableOpacity
-          style={styles.newCheckButton}
-          onPress={handleNewCheck}
-          activeOpacity={0.8}
-          accessibilityRole="button"
-          accessibilityLabel="בדיקה חדשה"
-        >
-          <Feather name="refresh-cw" size={17} color={colors.navy} />
-          <Text style={styles.newCheckButtonText}>בדיקה חדשה</Text>
-        </TouchableOpacity>
       </View>
     </ScrollView>
   );
@@ -865,30 +913,70 @@ const styles = StyleSheet.create({
     color: colors.unsafe,
     textAlign: 'center',
   },
-  confirmedBox: {
-    flexDirection: 'row-reverse',
+  successBox: {
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 9,
-    padding: 15,
-    borderRadius: 14,
+    gap: 8,
+    padding: 18,
+    borderRadius: 16,
     backgroundColor: colors.safeLight,
     borderWidth: 1,
     borderColor: colors.safe,
   },
-  confirmedTextBlock: { flexShrink: 1 },
-  confirmedText: {
+  successBoxRed: {
+    backgroundColor: colors.unsafeLight,
+    borderColor: colors.unsafe,
+  },
+  successTitle: {
+    fontFamily: 'DMSans_700Bold',
+    fontSize: 19,
+    color: colors.safe,
+    textAlign: 'center',
+    marginTop: 2,
+  },
+  successTitleRed: { color: colors.unsafe },
+  successDescription: {
+    fontFamily: 'DMSans_400Regular',
+    fontSize: 14,
+    lineHeight: 20,
+    color: colors.graphiteMid,
+    textAlign: 'center',
+    marginBottom: 6,
+  },
+  homeButton: {
+    alignSelf: 'stretch',
+    minHeight: 52,
+    borderRadius: 16,
+    backgroundColor: colors.navy,
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+  },
+  homeButtonText: {
+    fontFamily: 'DMSans_700Bold',
+    fontSize: 16,
+    color: colors.surface,
+  },
+  historyButton: {
+    alignSelf: 'stretch',
+    minHeight: 48,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.navy,
+    backgroundColor: colors.surface,
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+  },
+  historyButtonText: {
     fontFamily: 'DMSans_700Bold',
     fontSize: 15,
-    color: colors.safe,
-    textAlign: 'right',
-  },
-  againstRecommendationText: {
-    fontFamily: 'DMSans_500Medium',
-    fontSize: 12,
-    color: colors.unsafe,
-    textAlign: 'right',
-    marginTop: 3,
+    color: colors.navy,
   },
   newCheckButton: {
     minHeight: 50,

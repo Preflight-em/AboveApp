@@ -24,6 +24,19 @@ export type ConfirmationDecision =
     }
   | { ok: false; message: string };
 
+/**
+ * Parses the confirmed-only flag from request query params. Both `confirmedOnly`
+ * and the legacy `flightConfirmed` aliases are accepted.
+ *
+ * When this is true, count and list queries MUST apply the
+ * `flight_confirmed = true` filter on the database BEFORE counting — they must
+ * never count all rows for the user and then try to reduce the number afterward.
+ */
+export function parseConfirmedOnly(params: URLSearchParams): boolean {
+  return params.get("confirmedOnly") === "true"
+    || params.get("flightConfirmed") === "true";
+}
+
 export function normalizeStoredStatus(value: unknown): CanonicalFlightStatus | null {
   if (value === "SAFE_TO_FLY" || value === "green") return "SAFE_TO_FLY";
   if (value === "FLY_WITH_CAUTION" || value === "yellow") return "FLY_WITH_CAUTION";

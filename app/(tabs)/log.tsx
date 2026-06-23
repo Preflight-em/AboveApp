@@ -20,14 +20,19 @@ import {
   Platform,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import colors from '@/constants/colors';
 import api from '@/services/api';
+import { getFlightRecords } from '@/services/flights';
 import { useFlightStore } from '@/stores/flightStore';
 import { useUserStore } from '@/stores/userStore';
 import { LoadingScreen } from '@/components/ui/LoadingScreen';
 import { ErrorScreen } from '@/components/ui/ErrorScreen';
 import { normalizePersistedFlightStatus } from '@/utils/flightStatus';
+import { HISTORY_TITLE, resolveHistoryMode } from '@/utils/historyMode';
+import { confirmedFlightStatusLabel } from '@/utils/confirmedFlightView';
+import { isRedConfirmedAgainstRecommendation } from '@/utils/flightRecords';
+import type { FlightRecord } from '@/types/flight';
 
 const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
 
@@ -144,6 +149,11 @@ const FILTERS: { key: Filter; label: string }[] = [
 
 export default function LogScreen() {
   const user      = useUserStore((s) => s.user);
+  // 'confirmed' when opened from the Home "סה״כ טיסות" card; 'all' otherwise.
+  const params    = useLocalSearchParams<{ mode?: string; confirmedOnly?: string }>();
+  const mode      = resolveHistoryMode(params);
+  const isConfirmedMode = mode === 'confirmed';
+
   // Re-check stores — mirrors logic in /flight/[id].tsx
   const setCenter = useFlightStore((s) => s.setCenter);
   const setRadius = useFlightStore((s) => s.setRadius);
@@ -152,6 +162,8 @@ export default function LogScreen() {
   const setCheckType = useFlightStore((s) => s.setCheckType);
 
   const [flights, setFlights]           = useState<any[]>([]);
+  // Confirmed-flight rows (typed, normalized) — only used in confirmed mode.
+  const [confirmedFlights, setConfirmedFlights] = useState<FlightRecord[]>([]);
   const [loading, setLoading]           = useState(true);
   const [error, setError]               = useState<string | null>(null);
   // Starring is local UI state — not yet persisted to backend
@@ -169,6 +181,20 @@ export default function LogScreen() {
     if (!user) return;
     setError(null);
     setLoading(true);
+
+    if (isConfirmedMode) {
+      // Confirmed mode never falls back to unconfirmed checks.
+      try {
+        const records = await getFlightRecords(user.id, { confirmedOnly: true });
+        setConfirmedFlights(records);
+      } catch (err) {
+        setError('לא הצלחנו לטעון את היסטוריית הטיסות.');
+        console.error('[History:confirmed]', err);
+      }
+      setLoading(false);
+      return;
+    }
+
     const res = await api.get<unknown[]>(`/flights?userId=${user.id}`);
     if (res.error) {
       setError(res.error.message);
@@ -179,7 +205,7 @@ export default function LogScreen() {
     setLoading(false);
   };
 
-  useFocusEffect(React.useCallback(() => { loadFlights(); }, [user]));
+  useFocusEffect(React.useCallback(() => { loadFlights(); }, [user, isConfirmedMode]));
 
   /**
    * Direct re-check from the history card.
@@ -311,10 +337,89 @@ export default function LogScreen() {
     );
   };
 
+  // ── Confirmed-flight card renderer ───────────────────────────────────────────
+
+  const renderConfirmedItem = ({ item }: { item: FlightRecord }) => {
+    // The original recommendation recorded at check time — never recomputed.
+    const verdict        = getVerdict(item.status ?? undefined);
+    const againstRec     = isRedConfirmedAgainstRecommendation(item);
+    const confirmedLabel = confirmedFlightStatusLabel(item);
+    const locationName   = item.name || item.locationName || 'מיקום לא ידוע';
+    const whenStr        = formatDateHebrew(item.flightConfirmedAt ?? item.createdAt);
+
+    return (
+      <TouchableOpacity
+        style={[styles.card, { borderLeftColor: verdict.color }]}
+        onPress={() => router.push(`/flight/${item.id}`)}
+        activeOpacity={0.95}
+        accessibilityRole="button"
+        accessibilityLabel={`${confirmedLabel}, ${locationName}, ${verdict.label}, ${whenStr}`}
+      >
+        {/* ── Original recommendation (kept red for red flights) ──────────── */}
+        <View style={styles.verdictRow}>
+          <Feather name={verdict.icon as any} size={18} color={verdict.color} />
+          <Text style={[styles.verdictText, { color: verdict.color }]}>{verdict.label}</Text>
+        </View>
+
+        {/* ── Location + when ────────────────────────────────────────────── */}
+        <Text style={styles.locationText} numberOfLines={1}>{locationName}</Text>
+        <Text style={styles.timeText}>{`תועדה: ${whenStr}`}</Text>
+
+        {/* ── Confirmation badge ─────────────────────────────────────────── */}
+        <View style={styles.tagsRow}>
+          <View style={[styles.flightTag, againstRec ? styles.flightTagAgainst : styles.flightTagDone]}>
+            <Feather
+              name={againstRec ? 'alert-triangle' : 'check-circle'}
+              size={13}
+              color={againstRec ? colors.unsafe : colors.safe}
+            />
+            <Text style={[styles.flightTagText, againstRec ? styles.flightTagTextAgainst : styles.flightTagTextDone]}>
+              {confirmedLabel}
+            </Text>
+          </View>
+        </View>
+      </TouchableOpacity>
+    );
+  };
+
   // ── Render ──────────────────────────────────────────────────────────────────
 
   if (loading) return <LoadingScreen />;
   if (error)   return <ErrorScreen message={error} onRetry={loadFlights} />;
+
+  if (isConfirmedMode) {
+    return (
+      <View style={[styles.container, { paddingTop: TOP_PAD }]}>
+        <View style={styles.header}>
+          <Text style={styles.title}>{HISTORY_TITLE.confirmed}</Text>
+        </View>
+
+        {confirmedFlights.length === 0 ? (
+          <View style={styles.emptyContainer}>
+            <Feather name="navigation" size={42} color={colors.graphiteLight} />
+            <Text style={styles.emptyTitle}>עדיין אין טיסות מתועדות</Text>
+            <Text style={styles.emptySubtext}>לאחר שתאשר שביצעת טיסה, היא תופיע כאן.</Text>
+            <TouchableOpacity
+              style={styles.emptyBtn}
+              onPress={() => router.push('/(tabs)')}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityLabel="חזרה למסך הבית"
+            >
+              <Text style={styles.emptyBtnText}>חזרה למסך הבית</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <FlatList
+            data={confirmedFlights}
+            keyExtractor={(item) => item.id}
+            renderItem={renderConfirmedItem}
+            contentContainerStyle={styles.listContent}
+          />
+        )}
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.container, { paddingTop: TOP_PAD }]}>
@@ -432,6 +537,14 @@ const styles = StyleSheet.create({
   entryTagText:          { fontFamily: 'DMSans_500Medium', fontSize: 11, letterSpacing: 0.2 },
   entryTagTextImmediate: { color: colors.skyBlueDark },
   entryTagTextPlanned:   { color: colors.navyMid },
+
+  // ── Confirmed-flight badge ──────────────────────────────────────────────
+  flightTag:            { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 5, paddingHorizontal: 9, paddingVertical: 4, borderRadius: 8 },
+  flightTagDone:        { backgroundColor: colors.safeLight },
+  flightTagAgainst:     { backgroundColor: colors.unsafeLight },
+  flightTagText:        { fontFamily: 'DMSans_700Bold', fontSize: 12 },
+  flightTagTextDone:    { color: colors.safe },
+  flightTagTextAgainst: { color: colors.unsafe },
 
   relevanceBadge:           { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
   relevanceBadgeActive:     { backgroundColor: colors.safeLight },

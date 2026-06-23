@@ -19,6 +19,7 @@ import { Feather } from '@expo/vector-icons';
 import colors from '@/constants/colors';
 import { type } from '@/constants/typography';
 import api from '@/services/api';
+import { getFlightCount } from '@/services/flights';
 import { startImmediateCheck } from '@/services/immediateCheck';
 import { useFlightStore } from '@/stores/flightStore';
 import { useUserStore } from '@/stores/userStore';
@@ -125,7 +126,8 @@ export default function HomeScreen() {
 
   const [flights, setFlights] = useState<any[]>([]);
   const [flightsLoading, setFlightsLoading] = useState(false);
-  const [totalFlightsCount, setTotalFlightsCount] = useState<number>(0);
+  // Count of confirmed flights only (records with flightConfirmed === true).
+  const [confirmedFlightsCount, setConfirmedFlightsCount] = useState<number>(0);
 
   // One-shot "נוסף בהצלחה" toast — shown when returning from the add-drone screen.
   const toastOpacity = useRef(new Animated.Value(0)).current;
@@ -141,23 +143,26 @@ export default function HomeScreen() {
     }, [justAdded, clearJustAdded, toastOpacity]),
   );
 
-  // Reload flights each time the tab is focused
+  // Reload on focus — so the confirmed-flight count reflects any flight the user
+  // just confirmed on the Summary screen. The count is derived server-side from
+  // records where flightConfirmed === true; a failed fetch never crashes Home.
   useFocusEffect(
     React.useCallback(() => {
       if (!user) return;
+      let cancelled = false;
       setFlightsLoading(true);
       Promise.all([
-        api.get<{ count: number }>(`/flights?userId=${user.id}&countOnly=true`),
+        getFlightCount(user.id, { confirmedOnly: true }).catch(() => null),
         api.get<any[]>(`/flights?userId=${user.id}&limit=5`),
-      ]).then(([countRes, recentRes]) => {
-        if (!countRes.error && countRes.data != null) {
-          setTotalFlightsCount(countRes.data.count);
-        }
+      ]).then(([count, recentRes]) => {
+        if (cancelled) return;
+        if (count != null) setConfirmedFlightsCount(count);
         if (!recentRes.error && Array.isArray(recentRes.data)) {
           setFlights(recentRes.data);
         }
         setFlightsLoading(false);
       });
+      return () => { cancelled = true; };
     }, [user]),
   );
 
@@ -309,7 +314,7 @@ export default function HomeScreen() {
                   {user.name?.trim() || 'שם המשתמש'}
                 </Text>
                 <View style={styles.profileBadge}>
-                  <Text style={styles.profileBadgeText}>{pilotBadgeLabel(totalFlightsCount)}</Text>
+                  <Text style={styles.profileBadgeText}>{pilotBadgeLabel(confirmedFlightsCount)}</Text>
                 </View>
               </View>
             </View>
@@ -346,13 +351,19 @@ export default function HomeScreen() {
                   </View>
                 </View>
               )}
-              <View style={styles.profileStat}>
+              <TouchableOpacity
+                style={styles.profileStat}
+                onPress={() => router.push('/(tabs)/log?mode=confirmed')}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel={`סך הכל טיסות מתועדות: ${confirmedFlightsCount}. הצגת היסטוריית טיסות`}
+              >
                 <Feather name="check-circle" size={14} color={colors.graphiteLight} />
                 <View>
-                  <Text style={styles.profileStatLabel}>סה״כ בדיקות</Text>
-                  <Text style={styles.profileStatValue}>{totalFlightsCount}</Text>
+                  <Text style={styles.profileStatLabel}>סה״כ טיסות</Text>
+                  <Text style={styles.profileStatValue}>{confirmedFlightsCount}</Text>
                 </View>
-              </View>
+              </TouchableOpacity>
             </View>
 
             {/* Drone actions / empty-state — kept inside the same card */}

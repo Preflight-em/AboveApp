@@ -178,4 +178,10 @@ describe('typed flights client', () => {
       '/flights?userId=user%201&countOnly=true&confirmedOnly=true',
     );
   });
+
+  test('confirmed-only count is 0 when the server returns no count (empty state)', async () => {
+    mockGet.mockResolvedValue({ data: {}, error: null, status: 200 });
+
+    await expect(getFlightCount('user-1', { confirmedOnly: true })).resolves.toBe(0);
+  });
 });
