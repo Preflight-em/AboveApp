@@ -32,7 +32,7 @@ import { normalizePersistedFlightStatus } from '@/utils/flightStatus';
 import { HISTORY_TITLE, resolveHistoryMode } from '@/utils/historyMode';
 import { confirmedFlightStatusLabel } from '@/utils/confirmedFlightView';
 import { isRedConfirmedAgainstRecommendation } from '@/utils/flightRecords';
-import { selectConfirmedHistory } from '@/utils/confirmedHistory';
+import { selectConfirmedFlights } from '@/utils/confirmedHistory';
 import type { FlightRecord } from '@/types/flight';
 
 const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
@@ -150,14 +150,14 @@ const FILTERS: { key: Filter; label: string }[] = [
 
 export default function LogScreen() {
   const user      = useUserStore((s) => s.user);
-  // 'confirmed' when opened from the Home "סה״כ טיסות" card; 'all' otherwise.
+  // Confirmed flights are the DEFAULT and only user-visible dataset. 'all' is
+  // reached exclusively via an explicit `mode=all` (internal/debug) and is not
+  // linked from the product UI.
   //
-  // ROOT CAUSE OF THE CONFIRMED-HISTORY BUG: on a nested tab route, expo-router's
-  // useLocalSearchParams can return the params empty/stale, so `mode=confirmed`
-  // was lost, resolveHistoryMode() fell back to 'all', and the screen rendered
-  // every completed check (the all-checks branch) — the previous defensive
-  // filter lived only inside the confirmed branch, which never executed. Merge
-  // the global URL params (local takes precedence) so confirmed mode is reliable.
+  // Params are still merged (local takes precedence over global) for robustness
+  // on nested tab routes — but resolveHistoryMode now defaults a missing/stale
+  // param to 'confirmed', so a lost param can never silently fall back to the
+  // all-checks list.
   const localParams  = useLocalSearchParams<{ mode?: string; confirmedOnly?: string }>();
   const globalParams = useGlobalSearchParams<{ mode?: string; confirmedOnly?: string }>();
   const mode      = resolveHistoryMode({
@@ -203,7 +203,7 @@ export default function LogScreen() {
         const records = await getFlightRecords(user.id, { confirmedOnly: true });
         // Defensive: trust nothing the server returns — only flight_confirmed === true
         // may appear here (legacy/missing/null/false are excluded).
-        const confirmed = selectConfirmedHistory(records);
+        const confirmed = selectConfirmedFlights(records);
         if (__DEV__) {
           const includedIds = new Set(confirmed.map((r) => r.id));
           console.log('[ConfirmedHistory] rows from API:', records.length, '→ after defensive filter:', confirmed.length);

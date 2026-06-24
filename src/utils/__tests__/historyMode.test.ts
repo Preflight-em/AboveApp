@@ -11,10 +11,17 @@ describe('resolveHistoryMode', () => {
     expect(resolveHistoryMode({ confirmedOnly: true })).toBe('confirmed');
   });
 
-  test('defaults to all checks when no confirmed param is present', () => {
-    expect(resolveHistoryMode({})).toBe('all');
+  test('missing route params default to confirmed mode (never all-checks)', () => {
+    expect(resolveHistoryMode({})).toBe('confirmed');
+    expect(resolveHistoryMode({ mode: undefined, confirmedOnly: undefined })).toBe('confirmed');
+  });
+
+  test('an unknown / stale mode resolves to confirmed, not all', () => {
+    expect(resolveHistoryMode({ mode: 'something-else' })).toBe('confirmed');
+  });
+
+  test('only an explicit mode=all reaches the internal/debug all-checks list', () => {
     expect(resolveHistoryMode({ mode: 'all' })).toBe('all');
-    expect(resolveHistoryMode({ mode: 'something-else' })).toBe('all');
   });
 
   test('confirmed history title is the flights-only heading', () => {

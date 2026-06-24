@@ -18,9 +18,15 @@ import { router, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import colors from '@/constants/colors';
 import { type } from '@/constants/typography';
-import api from '@/services/api';
-import { getFlightCount } from '@/services/flights';
+import { getFlightRecords } from '@/services/flights';
 import { startImmediateCheck } from '@/services/immediateCheck';
+import {
+  HOME_RECENT_FLIGHTS_LIMIT,
+  selectConfirmedFlights,
+} from '@/utils/confirmedHistory';
+import { confirmedFlightStatusLabel } from '@/utils/confirmedFlightView';
+import { isRedConfirmedAgainstRecommendation } from '@/utils/flightRecords';
+import type { FlightRecord } from '@/types/flight';
 import { useFlightStore } from '@/stores/flightStore';
 import { useUserStore } from '@/stores/userStore';
 import { useOnboardingStore } from '@/stores/onboardingStore';
@@ -124,10 +130,11 @@ export default function HomeScreen() {
   const [checkError, setCheckError] = useState<string | null>(null);
   const [needsSettings, setNeedsSettings] = useState(false);
 
-  const [flights, setFlights] = useState<any[]>([]);
+  // The ONE user-visible flight dataset: confirmed flights only
+  // (flightConfirmed === true), already defensively filtered. Home shows the
+  // latest few; the count and the cards are derived from this same array.
+  const [confirmedFlights, setConfirmedFlights] = useState<FlightRecord[]>([]);
   const [flightsLoading, setFlightsLoading] = useState(false);
-  // Count of confirmed flights only (records with flightConfirmed === true).
-  const [confirmedFlightsCount, setConfirmedFlightsCount] = useState<number>(0);
 
   // One-shot "נוסף בהצלחה" toast — shown when returning from the add-drone screen.
   const toastOpacity = useRef(new Animated.Value(0)).current;
@@ -143,28 +150,35 @@ export default function HomeScreen() {
     }, [justAdded, clearJustAdded, toastOpacity]),
   );
 
-  // Reload on focus — so the confirmed-flight count reflects any flight the user
-  // just confirmed on the Summary screen. The count is derived server-side from
-  // records where flightConfirmed === true; a failed fetch never crashes Home.
+  // Reload on focus — so Home reflects any flight just confirmed on the Summary
+  // screen. Confirmed flights are the ONLY source: we fetch confirmedOnly, then
+  // defensively re-filter with the shared selector so legacy/unconfirmed rows
+  // can never appear. On failure we clear to an empty list — Home NEVER falls
+  // back to the all-checks endpoint and never shows stale unconfirmed rows.
   useFocusEffect(
     React.useCallback(() => {
       if (!user) return;
       let cancelled = false;
       setFlightsLoading(true);
-      Promise.all([
-        getFlightCount(user.id, { confirmedOnly: true }).catch(() => null),
-        api.get<any[]>(`/flights?userId=${user.id}&limit=5`),
-      ]).then(([count, recentRes]) => {
-        if (cancelled) return;
-        if (count != null) setConfirmedFlightsCount(count);
-        if (!recentRes.error && Array.isArray(recentRes.data)) {
-          setFlights(recentRes.data);
-        }
-        setFlightsLoading(false);
-      });
+      getFlightRecords(user.id, { confirmedOnly: true })
+        .then((records) => {
+          if (cancelled) return;
+          setConfirmedFlights(selectConfirmedFlights(records));
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setConfirmedFlights([]);
+        })
+        .finally(() => {
+          if (!cancelled) setFlightsLoading(false);
+        });
       return () => { cancelled = true; };
     }, [user]),
   );
+
+  // Count and recent cards come from the SAME confirmed-flight array.
+  const confirmedFlightsCount = confirmedFlights.length;
+  const recentFlights = confirmedFlights.slice(0, HOME_RECENT_FLIGHTS_LIMIT);
 
   const handleCheckNow = async () => {
     // Guard: a flight check is meaningless without an active drone. Even if the
@@ -406,9 +420,12 @@ export default function HomeScreen() {
 
         {/* ── Recent flights ───────────────────────────────────────────── */}
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>בדיקות אחרונות</Text>
-          <TouchableOpacity onPress={() => router.push('/(tabs)/log')} activeOpacity={0.7}>
-            <Text style={styles.seeAll}>כל הבדיקות</Text>
+          <Text style={styles.sectionTitle}>טיסות אחרונות</Text>
+          <TouchableOpacity
+            onPress={() => router.push('/(tabs)/log?mode=confirmed')}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.seeAll}>כל הטיסות</Text>
           </TouchableOpacity>
         </View>
 
@@ -416,25 +433,32 @@ export default function HomeScreen() {
           <View style={styles.flightsPlaceholder}>
             <ActivityIndicator size="small" color={colors.graphiteLight} />
           </View>
-        ) : flights.length === 0 ? (
+        ) : recentFlights.length === 0 ? (
           <View style={styles.emptyFlights}>
-            <Feather name="clock" size={28} color={colors.graphiteLight} />
-            <Text style={styles.emptyFlightsText}>עדיין אין בדיקות שמורות</Text>
-            <Text style={styles.emptyFlightsHint}>בדיקות שתבצע יופיעו כאן</Text>
+            <Feather name="navigation" size={28} color={colors.graphiteLight} />
+            <Text style={styles.emptyFlightsText}>עדיין אין טיסות מתועדות</Text>
+            <Text style={styles.emptyFlightsHint}>
+              לאחר שתאשר שביצעת טיסה, היא תופיע כאן.
+            </Text>
           </View>
         ) : (
           <View style={styles.flightsList}>
-            {flights.map((item) => {
-              const riskKey = item.riskLevel ?? item.status;
-              const verdict = getVerdict(riskKey);
-              const name = item.name ?? item.locationName ?? 'מיקום לא ידוע';
-              const dateStr = item.flightDate ?? item.createdAt;
+            {recentFlights.map((item) => {
+              // The original recommendation recorded at check time — never
+              // recomputed, so a red confirmed flight stays red.
+              const verdict     = getVerdict(item.status ?? undefined);
+              const againstRec  = isRedConfirmedAgainstRecommendation(item);
+              const confirmedLabel = confirmedFlightStatusLabel(item);
+              const name    = item.name ?? item.locationName ?? 'מיקום לא ידוע';
+              const dateStr = item.flightConfirmedAt ?? item.createdAt;
               return (
                 <TouchableOpacity
                   key={item.id}
                   style={[styles.flightCard, { borderLeftColor: verdict.color }]}
                   onPress={() => router.push(`/flight/${item.id}`)}
                   activeOpacity={0.9}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${confirmedLabel}, ${name}, ${verdict.label}, ${formatDateShort(dateStr)}`}
                 >
                   <View style={styles.flightCardLeft}>
                     <View style={styles.verdictRow}>
@@ -445,6 +469,21 @@ export default function HomeScreen() {
                     </View>
                     <Text style={styles.flightName} numberOfLines={1}>{name}</Text>
                     <Text style={styles.flightDate}>{formatDateShort(dateStr)}</Text>
+                    <View style={styles.confirmRow}>
+                      <Feather
+                        name={againstRec ? 'alert-triangle' : 'check-circle'}
+                        size={12}
+                        color={againstRec ? colors.unsafe : colors.safe}
+                      />
+                      <Text
+                        style={[
+                          styles.confirmLabel,
+                          { color: againstRec ? colors.unsafe : colors.safe },
+                        ]}
+                      >
+                        {confirmedLabel}
+                      </Text>
+                    </View>
                   </View>
                   <Feather name="chevron-left" size={16} color={colors.graphiteLight} />
                 </TouchableOpacity>
@@ -539,4 +578,6 @@ const styles = StyleSheet.create({
   verdictLabel: { fontFamily: 'DMSans_700Bold', fontSize: 13, textAlign: 'right' },
   flightName: { ...type.subhead, color: colors.graphite, textAlign: 'right' },
   flightDate: { ...type.caption1, color: colors.graphiteLight, textAlign: 'right' },
+  confirmRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 4, marginTop: 2 },
+  confirmLabel: { fontFamily: 'DMSans_700Bold', fontSize: 11, textAlign: 'right' },
 });
