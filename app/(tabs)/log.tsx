@@ -20,7 +20,7 @@ import {
   Platform,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useGlobalSearchParams, useLocalSearchParams } from 'expo-router';
 import colors from '@/constants/colors';
 import api from '@/services/api';
 import { getFlightRecords } from '@/services/flights';
@@ -32,6 +32,7 @@ import { normalizePersistedFlightStatus } from '@/utils/flightStatus';
 import { HISTORY_TITLE, resolveHistoryMode } from '@/utils/historyMode';
 import { confirmedFlightStatusLabel } from '@/utils/confirmedFlightView';
 import { isRedConfirmedAgainstRecommendation } from '@/utils/flightRecords';
+import { selectConfirmedHistory } from '@/utils/confirmedHistory';
 import type { FlightRecord } from '@/types/flight';
 
 const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
@@ -150,8 +151,19 @@ const FILTERS: { key: Filter; label: string }[] = [
 export default function LogScreen() {
   const user      = useUserStore((s) => s.user);
   // 'confirmed' when opened from the Home "סה״כ טיסות" card; 'all' otherwise.
-  const params    = useLocalSearchParams<{ mode?: string; confirmedOnly?: string }>();
-  const mode      = resolveHistoryMode(params);
+  //
+  // ROOT CAUSE OF THE CONFIRMED-HISTORY BUG: on a nested tab route, expo-router's
+  // useLocalSearchParams can return the params empty/stale, so `mode=confirmed`
+  // was lost, resolveHistoryMode() fell back to 'all', and the screen rendered
+  // every completed check (the all-checks branch) — the previous defensive
+  // filter lived only inside the confirmed branch, which never executed. Merge
+  // the global URL params (local takes precedence) so confirmed mode is reliable.
+  const localParams  = useLocalSearchParams<{ mode?: string; confirmedOnly?: string }>();
+  const globalParams = useGlobalSearchParams<{ mode?: string; confirmedOnly?: string }>();
+  const mode      = resolveHistoryMode({
+    mode:          localParams.mode ?? globalParams.mode,
+    confirmedOnly: localParams.confirmedOnly ?? globalParams.confirmedOnly,
+  });
   const isConfirmedMode = mode === 'confirmed';
 
   // Re-check stores — mirrors logic in /flight/[id].tsx
@@ -183,11 +195,30 @@ export default function LogScreen() {
     setLoading(true);
 
     if (isConfirmedMode) {
-      // Confirmed mode never falls back to unconfirmed checks.
+      // Confirmed mode is strictly isolated: drop any all-check state so it can
+      // never render, issue ONLY the confirmed-only request, and never fall back
+      // to unconfirmed checks.
+      setFlights([]);
       try {
         const records = await getFlightRecords(user.id, { confirmedOnly: true });
-        setConfirmedFlights(records);
+        // Defensive: trust nothing the server returns — only flight_confirmed === true
+        // may appear here (legacy/missing/null/false are excluded).
+        const confirmed = selectConfirmedHistory(records);
+        if (__DEV__) {
+          const includedIds = new Set(confirmed.map((r) => r.id));
+          console.log('[ConfirmedHistory] rows from API:', records.length, '→ after defensive filter:', confirmed.length);
+          records.forEach((r) => console.log('[ConfirmedHistory]', {
+            mode,
+            id: r.id,
+            rawFlightConfirmed: r.flightConfirmed,
+            normalizedFlightConfirmed: r.flightConfirmed === true,
+            included: includedIds.has(r.id),
+          }));
+        }
+        setConfirmedFlights(confirmed);
       } catch (err) {
+        // Never reuse stale/previous confirmed data on failure.
+        setConfirmedFlights([]);
         setError('לא הצלחנו לטעון את היסטוריית הטיסות.');
         console.error('[History:confirmed]', err);
       }
@@ -195,6 +226,8 @@ export default function LogScreen() {
       return;
     }
 
+    // All-check mode — drop any confirmed-only state so it can never leak across.
+    setConfirmedFlights([]);
     const res = await api.get<unknown[]>(`/flights?userId=${user.id}`);
     if (res.error) {
       setError(res.error.message);

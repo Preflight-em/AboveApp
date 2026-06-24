@@ -179,7 +179,9 @@ export async function getFlightRecords(
     options.confirmedOnly ? 'confirmedOnly=true' : '',
     options.limit !== undefined ? `limit=${Math.max(1, Math.floor(options.limit))}` : '',
   ].filter(Boolean).join('&');
-  const response = await api.get<unknown[]>(`/flights?${params}`);
+  const path = `/flights?${params}`;
+  if (__DEV__ && options.confirmedOnly) console.log('[Flights] confirmed-only request:', path);
+  const response = await api.get<unknown[]>(path);
   if (response.error) throw response.error;
   return Array.isArray(response.data) ? response.data.map(normalizeFlightRecord) : [];
 }
