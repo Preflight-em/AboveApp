@@ -6,7 +6,6 @@ import {
   ActivityIndicator,
   Animated,
   Image,
-  Linking,
   Platform,
   ScrollView,
   StyleSheet,
@@ -32,7 +31,6 @@ import { useUserStore } from '@/stores/userStore';
 import { useOnboardingStore } from '@/stores/onboardingStore';
 import { useDroneStore, useActiveDrone } from '@/stores/droneStore';
 import { OnboardingOverlay } from '@/components/ui/OnboardingOverlay';
-import { ensureLocation } from '@/utils/ensureLocation';
 import { normalizePersistedFlightStatus } from '@/utils/flightStatus';
 
 const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
@@ -128,7 +126,6 @@ export default function HomeScreen() {
 
   const [checkLoading, setCheckLoading] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
-  const [needsSettings, setNeedsSettings] = useState(false);
 
   // The ONE user-visible flight dataset: confirmed flights only
   // (flightConfirmed === true), already defensively filtered. Home shows the
@@ -191,10 +188,8 @@ export default function HomeScreen() {
     try {
       setCheckLoading(true);
       setCheckError(null);
-      setNeedsSettings(false);
 
-      const locationResult = await startImmediateCheck({
-        acquireLocation: () => ensureLocation('home immediate check'),
+      startImmediateCheck({
         setCenter,
         setRadius,
         setDate,
@@ -203,23 +198,8 @@ export default function HomeScreen() {
         clearAnalysis,
         navigate: () => router.push('/flight/analysis'),
       });
-
-      if (!locationResult.ok) {
-        if (
-          locationResult.kind === 'permission_blocked' ||
-          locationResult.kind === 'restricted' ||
-          locationResult.kind === 'services_disabled'
-        ) {
-          setCheckError('גישה למיקום חסומה. יש לאפשר גישה בהגדרות המכשיר.');
-          setNeedsSettings(true);
-        } else if (locationResult.kind === 'permission_denied') {
-          setCheckError('נדרשת גישה למיקום כדי לבדוק היתר טיסה.');
-        } else {
-          setCheckError('לא ניתן לקבל מיקום. בדוק שה-GPS מופעל ונסה שוב.');
-        }
-      }
     } catch {
-      setCheckError('לא ניתן לקבל מיקום. בדוק שה-GPS מופעל ונסה שוב.');
+      setCheckError('לא הצלחנו להתחיל את בדיקת הטיסה. נסה שוב.');
     } finally {
       setCheckLoading(false);
     }
@@ -301,19 +281,12 @@ export default function HomeScreen() {
           <Text style={styles.checkDisabledHint}>יש להוסיף רחפן לפני ביצוע הבדיקה</Text>
         )}
 
-        {/* ── Location error ───────────────────────────────────────────── */}
+        {/* ── Check startup error ──────────────────────────────────────── */}
         {checkError && (
-          <View style={[styles.errorBox, needsSettings && styles.errorBoxDanger]}>
-            <Feather name="map-pin" size={14} color={needsSettings ? colors.unsafe : colors.skyBlue} />
+          <View style={styles.errorBox}>
+            <Feather name="map-pin" size={14} color={colors.skyBlue} />
             <View style={{ flex: 1, gap: 4 }}>
-              <Text style={[styles.errorText, needsSettings && styles.errorTextDanger]}>
-                {checkError}
-              </Text>
-              {needsSettings && (
-                <TouchableOpacity onPress={() => Linking.openSettings()}>
-                  <Text style={styles.settingsLink}>פתח הגדרות ←</Text>
-                </TouchableOpacity>
-              )}
+              <Text style={styles.errorText}>{checkError}</Text>
             </View>
           </View>
         )}
@@ -532,10 +505,7 @@ const styles = StyleSheet.create({
 
   // Error
   errorBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginBottom: 16, backgroundColor: colors.skyBlueLight, padding: 12, borderRadius: 12 },
-  errorBoxDanger: { backgroundColor: colors.unsafeLight },
   errorText: { ...type.footnote, color: colors.skyBlueDark, flex: 1, textAlign: 'right' },
-  errorTextDanger: { color: colors.unsafe },
-  settingsLink: { ...type.footnote, color: colors.unsafe, fontFamily: 'DMSans_700Bold', textDecorationLine: 'underline', textAlign: 'right' },
 
   // Profile card
   profileCard: { backgroundColor: colors.surface, borderRadius: 18, padding: 16, marginBottom: 24, borderWidth: 1, borderColor: colors.border, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 6, elevation: 2 },

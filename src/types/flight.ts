@@ -74,6 +74,7 @@ export interface FlightCheckResult {
   weather: {
     windSpeed: number;
     windDirection?: number | null;
+    windGust?: number | null;
     visibility: number;
     temperature: number;
     condition: string;
@@ -131,6 +132,7 @@ export interface FlightAnalysisResult {
   weather: {
     windSpeed: number;
     windDirection?: number | null;
+    windGust?: number | null;
     visibility: number;
     temperature: number;
     condition: string;

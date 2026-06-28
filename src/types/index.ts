@@ -12,3 +12,4 @@ export type {
   PersistedFlightStatus,
   RuntimeRiskLevel,
 } from './flight';
+export type { WeatherResponse } from './weather';

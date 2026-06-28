@@ -17,8 +17,8 @@
  *     temp >40 / >33 / <5) into explicit suitable/caution/unsuitable bands so the
  *     per-condition screen can show a status. They are documented in one place.
  *
- * "Gusts" has no data source from the weather API and is always reported as
- * `error` ("לא ניתן לבדוק") — never fabricated.
+ * Gusts are evaluated only when the weather provider returns a real gust value.
+ * Missing gust data is reported as `error` ("לא ניתן לבדוק") — never fabricated.
  *
  * The overall level combines the strictest weather condition with the airspace
  * verdict (see overallLevel + combineLevels).
@@ -50,10 +50,12 @@ export interface ConditionResult {
   reason?: string;
   /**
    * Whether an `error`/unchecked status on this condition should prevent a full
-   * green approval (downgrade to yellow). Gusts/cloud/temperature are advisory.
+   * green approval (downgrade to yellow). Cloud/temperature are advisory.
    */
   essential: boolean;
 }
+
+export const MISSING_GUST_REASON = 'לא מומלץ לטוס ללא נתון משבי רוח עדכני';
 
 // ── Consolidated weather thresholds ────────────────────────────────────────────
 // Derived from the presentation thresholds in utils/riskHint.ts, extended into
@@ -61,6 +63,8 @@ export interface ConditionResult {
 export const WEATHER_THRESHOLDS = {
   windCautionKmh:        20,   // riskHint: >20 "notable"
   windUnsuitableKmh:     35,   // riskHint: >35 caution action
+  gustCautionKmh:        25,
+  gustUnsuitableKmh:     40,
   visibilityCautionM:    5_000, // riskHint: <5000 reduced
   visibilityUnsuitableM: 1_500,
   tempSuitableMin:       5,    // riskHint: <5 flagged
@@ -80,7 +84,7 @@ const STATUS_TEXT: Record<ConditionStatus, string> = {
 // Static per-condition metadata. Order here defines display order.
 const META: Record<ConditionKey, { label: string; icon: string; essential: boolean }> = {
   wind:        { label: 'רוח',            icon: 'wind',        essential: true  },
-  gusts:       { label: 'משבי רוח',       icon: 'wind',        essential: false },
+  gusts:       { label: 'משבי רוח',       icon: 'wind',        essential: true  },
   rain:        { label: 'גשם',            icon: 'cloud-rain',  essential: true  },
   cloud:       { label: 'עננות',          icon: 'cloud',       essential: false },
   visibility:  { label: 'ראות',           icon: 'eye',         essential: true  },
@@ -113,8 +117,8 @@ export function initialConditions(): ConditionResult[] {
   return CONDITION_ORDER.map(loadingRow);
 }
 
-function errorRow(key: ConditionKey): ConditionResult {
-  return row(key, null, 'error');
+function errorRow(key: ConditionKey, reason?: string): ConditionResult {
+  return row(key, null, 'error', reason);
 }
 
 // ── Weather classification ──────────────────────────────────────────────────────
@@ -123,6 +127,7 @@ export interface WeatherForChecks {
   /** False when the weather API failed and values are not real data. */
   available: boolean;
   windSpeed: number | null;
+  windGust?: number | null;
   visibility: number | null;
   temperature: number | null;
   /** English condition string from the weather API (e.g. "Rain", "Clear"). */
@@ -163,15 +168,12 @@ function classifySky(condition: string): { rain: ConditionStatus; cloud: Conditi
 /**
  * Build the six weather condition rows (wind, gusts, rain, cloud, visibility,
  * temperature). When weather is unavailable every data-backed row is `error`.
- * Gusts is always `error` (no data source).
+ * Gusts is `error` unless the provider returned a real gust value.
  */
 export function evaluateWeatherConditions(w: WeatherForChecks): ConditionResult[] {
-  // Gusts: no data field exists — never fabricate.
-  const gusts = errorRow('gusts');
-
   if (!w.available) {
     return [
-      errorRow('wind'), gusts, errorRow('rain'),
+      errorRow('wind'), errorRow('gusts', MISSING_GUST_REASON), errorRow('rain'),
       errorRow('cloud'), errorRow('visibility'), errorRow('temperature'),
     ];
   }
@@ -188,6 +190,18 @@ export function evaluateWeatherConditions(w: WeatherForChecks): ConditionResult[
     wind = row('wind', `${Math.round(w.windSpeed)} קמ"ש`, 'caution', 'רוח מורגשת — שמור על קו ראייה');
   } else {
     wind = row('wind', `${Math.round(w.windSpeed)} קמ"ש`, 'suitable');
+  }
+
+  // Gusts — direct provider field only, never derived from average wind.
+  let gusts: ConditionResult;
+  if (w.windGust == null) {
+    gusts = errorRow('gusts', MISSING_GUST_REASON);
+  } else if (w.windGust > T.gustUnsuitableKmh) {
+    gusts = row('gusts', `${Math.round(w.windGust)} קמ"ש`, 'unsuitable', 'משבי רוח חזקים מדי לטיסה');
+  } else if (w.windGust > T.gustCautionKmh) {
+    gusts = row('gusts', `${Math.round(w.windGust)} קמ"ש`, 'caution', 'משבי רוח מורגשים — הטס בזהירות');
+  } else {
+    gusts = row('gusts', `${Math.round(w.windGust)} קמ"ש`, 'suitable');
   }
 
   // Rain + cloud (from the condition string)
@@ -321,6 +335,7 @@ function measuredValue(row: ConditionResult): { value: string | null; unit: stri
 
   switch (row.key) {
     case 'wind':
+    case 'gusts':
       return { value: row.value.replace(/\s*קמ"ש$/, ''), unit: 'קמ"ש' };
     case 'visibility':
       return { value: row.value.replace(/\s*ק"מ$/, ''), unit: 'ק"מ' };
@@ -349,7 +364,7 @@ export function serializeConditionParameters(
       unit: measurement.unit,
       status,
       message: unavailable
-        ? 'המידע לא התקבל'
+        ? condition.reason ?? 'המידע לא התקבל'
         : condition.reason ?? condition.statusText,
       unavailable,
       ...(sourceTimestamp ? { sourceTimestamp } : {}),

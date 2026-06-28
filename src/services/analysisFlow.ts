@@ -5,7 +5,7 @@
  * testable without rendering React Native.
  *
  * The checklist the user sees is built ONLY from operations that actually run:
- *   1. איתור מיקום              — resolve a valid coordinate          (critical)
+ *   1. איתור מיקום              — use the planned center or acquire GPS (critical)
  *   2. זיהוי העיר               — reverse-geocode the city name       (non-critical metadata)
  *   3. קבלת נתוני מזג האוויר     — fetch weather                       (non-critical)
  *   4. בדיקת מהירות הרוח         — wind from the weather response
@@ -15,9 +15,8 @@
  *   8. בדיקת מרחב אווירי         — airspace + risk engine              (critical for a green result)
  *   9. חישוב תוצאת הטיסה         — combine into the final verdict
  *
- * There is intentionally NO gusts stage: the weather API exposes no gust field,
- * so it is never shown as a completed check. It is still persisted in the result
- * parameters as explicitly "unavailable" for the result screen.
+ * There is intentionally NO separate gusts stage: gusts are derived from the
+ * weather response alongside wind speed and persisted in the result parameters.
  *
  * Thresholds are NOT decided here — weather bands live in conditionChecks.ts and
  * airspace risk lives in riskEvaluator.ts. This module only sequences them and
@@ -25,6 +24,7 @@
  */
 import type { AirspaceCategory, Coordinate, FlightCheckResult } from '@/types/flight';
 import type { FlightRiskResult, RiskEvaluatorInput } from '@/types/risk';
+import type { WeatherResponse } from '@/types/weather';
 import type { EnsureLocationResult, LocationFailureKind } from '@/utils/ensureLocation';
 import { normalizeLocationLabel } from '@/utils/resolveLocationLabel';
 import { evaluate } from './riskEvaluator';
@@ -201,7 +201,9 @@ function isValidCoordinate(c: Coordinate | null): c is Coordinate {
 // ── Orchestrator ──────────────────────────────────────────────────────────────
 
 export interface AnalysisFlowDeps {
-  /** Pre-acquired center (immediate check / re-check). Null → acquire via GPS. */
+  /** Immediate checks may acquire GPS; planned checks must provide a center. */
+  checkType: 'immediate' | 'planned' | null;
+  /** Preselected center. Null is valid only for immediate checks before GPS. */
   center: Coordinate | null;
   radius: number;
   licenseAltLimit: number;
@@ -210,7 +212,7 @@ export interface AnalysisFlowDeps {
   /** Reverse-geocode to a concise label; resolves null on failure/timeout. */
   resolveCity: (coord: Coordinate) => Promise<string | null>;
   /** Fetch weather; resolves null on failure (never throws into the flow). */
-  fetchWeather: (coord: Coordinate) => Promise<Record<string, any> | null>;
+  fetchWeather: (coord: Coordinate) => Promise<WeatherResponse | null>;
   /** Fetch airspace; resolves null on failure (never throws into the flow). */
   fetchAirspace: (coord: Coordinate) => Promise<Record<string, any> | null>;
   /** Receives a fresh checklist snapshot on every stage transition. */
@@ -246,6 +248,15 @@ export async function runFlightAnalysis(deps: AnalysisFlowDeps): Promise<Analysi
   if (isValidCoordinate(deps.center)) {
     coord = deps.center;
   } else {
+    if (deps.checkType === 'planned') {
+      set('location', { state: 'failure', tone: 'danger', statusText: CHECKLIST_STATE_TEXT.failure });
+      return {
+        status: 'location_error',
+        failure: { kind: 'position_unavailable', canOpenSettings: false },
+        stages: snapshot(),
+      };
+    }
+
     const located = await deps.acquireLocation();
     if (cancelled()) return { status: 'cancelled' };
     if (!located.ok) {
@@ -279,6 +290,7 @@ export async function runFlightAnalysis(deps: AnalysisFlowDeps): Promise<Analysi
   const weatherRows = evaluateWeatherConditions({
     available:   weatherAvailable,
     windSpeed:   weatherData?.windSpeed   ?? null,
+    windGust:    weatherData?.windGust    ?? null,
     visibility:  weatherData?.visibility  ?? null,
     temperature: weatherData?.temperature ?? null,
     condition:   weatherData?.condition   ?? null,
@@ -339,6 +351,7 @@ export async function runFlightAnalysis(deps: AnalysisFlowDeps): Promise<Analysi
     weather: {
       windSpeed:        weatherData?.windSpeed     ?? 0,
       windDirection:    weatherData?.windDirection ?? null,
+      windGust:         weatherData?.windGust      ?? null,
       visibility:       weatherData?.visibility    ?? 10_000,
       temperature:      weatherData?.temperature   ?? 20,
       condition:        weatherData?.condition     ?? 'Clear',
@@ -363,9 +376,9 @@ export async function runFlightAnalysis(deps: AnalysisFlowDeps): Promise<Analysi
 
 // ── Internal helpers ──────────────────────────────────────────────────────────
 
-async function safeFetch(
-  promise: Promise<Record<string, any> | null>,
-): Promise<Record<string, any> | null> {
+async function safeFetch<T>(
+  promise: Promise<T | null>,
+): Promise<T | null> {
   try {
     return await promise;
   } catch {

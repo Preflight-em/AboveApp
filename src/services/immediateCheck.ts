@@ -1,8 +1,6 @@
 import type { Coordinate } from '@/types/flight';
-import type { EnsureLocationResult } from '@/utils/ensureLocation';
 
 type ImmediateCheckDependencies = {
-  acquireLocation: () => Promise<EnsureLocationResult>;
   setCenter: (center: Coordinate | null) => void;
   setRadius: (radius: number) => void;
   setDate: (date: Date) => void;
@@ -14,11 +12,10 @@ type ImmediateCheckDependencies = {
 };
 
 /**
- * Clears any stale location before acquiring a fresh fix, then configures and
- * starts an immediate check only after a validated coordinate is available.
+ * Clears any stale planned location, configures an immediate check, and routes
+ * to analysis. GPS acquisition happens inside the analysis checklist.
  */
-export async function startImmediateCheck({
-  acquireLocation,
+export function startImmediateCheck({
   setCenter,
   setRadius,
   setDate,
@@ -27,20 +24,14 @@ export async function startImmediateCheck({
   clearAnalysis,
   navigate,
   now = () => new Date(),
-}: ImmediateCheckDependencies): Promise<EnsureLocationResult> {
+}: ImmediateCheckDependencies): void {
   setCenter(null);
   clearAnalysis();
 
-  const location = await acquireLocation();
-  if (!location.ok) return location;
-
   const checkTime = now();
-  setCenter(location.coordinate);
   setRadius(50);
   setDate(checkTime);
   setHour(checkTime.getHours());
   setCheckType('immediate');
   navigate();
-
-  return location;
 }

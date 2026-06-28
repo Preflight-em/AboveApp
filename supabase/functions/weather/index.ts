@@ -8,7 +8,7 @@
  * Data source: Open-Meteo (https://open-meteo.com) — free, no API key.
  *
  * Response shape (both routes):
- *   { windSpeed, windDirection, visibility, temperature, condition, humidity, locationName }
+ *   { windSpeed, windDirection, windGust, visibility, temperature, condition, humidity, locationName }
  */
 
 import { CORS, json, subPath } from "../_shared/cors.ts";
@@ -28,6 +28,10 @@ function wmoCondition(code: number): string {
   if (code <= 84)              return "Rain Showers";
   if (code <= 99)              return "Thunderstorm";
   return "Unknown";
+}
+
+function roundedNumberOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? Math.round(value) : null;
 }
 
 Deno.serve(async (req: Request) => {
@@ -54,7 +58,7 @@ Deno.serve(async (req: Request) => {
 
       const apiUrl =
         `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
-        `&hourly=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m,weather_code,visibility` +
+        `&hourly=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code,visibility` +
         `&wind_speed_unit=kmh&timezone=auto&forecast_days=4`;
 
       const res = await fetch(apiUrl);
@@ -65,17 +69,19 @@ Deno.serve(async (req: Request) => {
       if (idx < 0) idx = Math.min(hour, (data.hourly?.time?.length ?? 1) - 1);
 
       const fWind  = data.hourly.wind_speed_10m?.[idx];
+      const fGust  = data.hourly.wind_gusts_10m?.[idx];
       const fVis   = data.hourly.visibility?.[idx];
       const fTemp  = data.hourly.temperature_2m?.[idx];
       const fCode  = data.hourly.weather_code?.[idx];
       const fHumid = data.hourly.relative_humidity_2m?.[idx];
       return json({
-        windSpeed:     fWind  != null ? Math.round(fWind)  : 0,
-        windDirection: data.hourly.wind_direction_10m?.[idx] ?? null,
-        visibility:    fVis   != null ? Math.round(fVis)   : null,
-        temperature:   fTemp  != null ? Math.round(fTemp)  : null,
+        windSpeed:     roundedNumberOrNull(fWind),
+        windDirection: roundedNumberOrNull(data.hourly.wind_direction_10m?.[idx]),
+        windGust:      roundedNumberOrNull(fGust),
+        visibility:    roundedNumberOrNull(fVis),
+        temperature:   roundedNumberOrNull(fTemp),
         condition:     fCode  != null ? wmoCondition(fCode) : null,
-        humidity:      fHumid != null ? Math.round(fHumid) : null,
+        humidity:      roundedNumberOrNull(fHumid),
         locationName:  "",
       });
     }
@@ -83,7 +89,7 @@ Deno.serve(async (req: Request) => {
     // ── Current conditions ────────────────────────────────────────────────────
     const apiUrl =
       `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
-      `&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m,weather_code,visibility` +
+      `&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code,visibility` +
       `&wind_speed_unit=kmh&timezone=auto`;
 
     const res = await fetch(apiUrl);
@@ -92,12 +98,13 @@ Deno.serve(async (req: Request) => {
     const c    = data.current;
 
     return json({
-      windSpeed:     c.wind_speed_10m        != null ? Math.round(c.wind_speed_10m)        : 0,
-      windDirection: c.wind_direction_10m    ?? null,
-      visibility:    c.visibility            != null ? Math.round(c.visibility)            : null,
-      temperature:   c.temperature_2m        != null ? Math.round(c.temperature_2m)        : null,
+      windSpeed:     roundedNumberOrNull(c.wind_speed_10m),
+      windDirection: roundedNumberOrNull(c.wind_direction_10m),
+      windGust:      roundedNumberOrNull(c.wind_gusts_10m),
+      visibility:    roundedNumberOrNull(c.visibility),
+      temperature:   roundedNumberOrNull(c.temperature_2m),
       condition:     c.weather_code          != null ? wmoCondition(c.weather_code)        : null,
-      humidity:      c.relative_humidity_2m  != null ? Math.round(c.relative_humidity_2m)  : null,
+      humidity:      roundedNumberOrNull(c.relative_humidity_2m),
       locationName:  "",
     });
   } catch (err) {

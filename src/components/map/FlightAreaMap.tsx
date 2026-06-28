@@ -84,6 +84,7 @@ const FlightAreaMap = forwardRef<FlightAreaMapHandle, Props>(function FlightArea
   }));
 
   const handlePress = (e: any) => {
+    if (e.nativeEvent?.action === 'polygon-press') return;
     const coord = e.nativeEvent?.coordinate;
     if (coord && onPress) onPress(coord);
   };
@@ -99,6 +100,8 @@ const FlightAreaMap = forwardRef<FlightAreaMapHandle, Props>(function FlightArea
       zoomEnabled={zoomEnabled}
       provider={PROVIDER_GOOGLE}
     >
+      {children}
+
       {/* Confirmed center: filled circle overlay */}
       {center && (
         <Circle
@@ -107,6 +110,7 @@ const FlightAreaMap = forwardRef<FlightAreaMapHandle, Props>(function FlightArea
           fillColor="rgba(14, 165, 233, 0.12)"
           strokeColor="rgba(14, 165, 233, 0.65)"
           strokeWidth={2}
+          zIndex={10}
         />
       )}
 
@@ -115,6 +119,7 @@ const FlightAreaMap = forwardRef<FlightAreaMapHandle, Props>(function FlightArea
         <Marker
           coordinate={center}
           pinColor="#0EA5E9"
+          zIndex={11}
         />
       )}
 
@@ -124,10 +129,10 @@ const FlightAreaMap = forwardRef<FlightAreaMapHandle, Props>(function FlightArea
           coordinate={pendingCenter}
           pinColor="#94A3B8"
           opacity={0.75}
+          zIndex={11}
         />
       )}
 
-      {children}
     </MapView>
   );
 });

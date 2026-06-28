@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "sourceFile": "data/airspace/raw/airspace-zones.source.txt",
+  "productionFile": "airspace-zones.json",
+  "validationReport": "reports/validation-report.json",
+  "reconciliationReport": "reports/reconciliation-report.json",
+  "sourceSha256": "ce47d5e9057bf1fde8a2e490bcca0aa7291947faa071f2363f187b8f24e1232f",
+  "coordinateOrder": "[longitude, latitude]",
+  "canonicalCategories": {
+    "LLD": {
+      "english": "danger area",
+      "hebrew": "אזור מסוכן"
+    },
+    "LLR": {
+      "english": "restricted area",
+      "hebrew": "אזור מוגבל"
+    },
+    "LLP": {
+      "english": "prohibited area",
+      "hebrew": "אזור אסור"
+    },
+    "LLU": {
+      "english": null,
+      "hebrew": null
+    }
+  },
+  "summary": {
+    "sourceFeatures": 39,
+    "validFeatures": 31,
+    "excludedFeatures": 8,
+    "countsByZoneType": {
+      "LLD": 6,
+      "LLR": 1,
+      "LLP": 10,
+      "LLU": 14
+    }
+  },
+  "reconciliation": {
+    "originalCoordinateRows": 560,
+    "reconciledRows": 560
+  }
+}

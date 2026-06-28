@@ -7,13 +7,14 @@ import {
   type ChecklistStage,
   type ChecklistStageId,
 } from '../analysisFlow';
+import { MISSING_GUST_REASON } from '../conditionChecks';
 import type { EnsureLocationResult } from '@/utils/ensureLocation';
 
 const COORD = { latitude: 32.0853, longitude: 34.7818 };
 
 const GOOD_WEATHER = {
   windSpeed: 10, visibility: 10_000, temperature: 22, condition: 'Clear',
-  windDirection: 180, humidity: 50, locationName: '',
+  windDirection: 180, windGust: 18, humidity: 50, locationName: '',
 };
 const OPEN_AIRSPACE = { recommendation: 'SAFE_TO_FLY', maxPermittedAltitude: 120, checkedAt: '2026-06-23T10:00:00.000Z' };
 
@@ -25,6 +26,7 @@ function makeDeps(overrides: Partial<AnalysisFlowDeps> = {}): {
   const snapshots: ChecklistStage[][] = [];
   const events: string[] = [];
   const deps: AnalysisFlowDeps = {
+    checkType: 'planned',
     center: COORD,
     radius: 50,
     licenseAltLimit: 120,
@@ -60,6 +62,7 @@ describe('runFlightAnalysis — happy path', () => {
     expect(stageOf(stages, 'compute').state).toBe('success');
 
     expect(outcome.result.weather.locationName).toBe('תל אביב-יפו');
+    expect(outcome.result.weather.windGust).toBe(18);
     expect(outcome.result.risk.level).toBe('green');
   });
 
@@ -67,6 +70,42 @@ describe('runFlightAnalysis — happy path', () => {
     const { deps, events } = makeDeps();
     await runFlightAnalysis(deps);
     expect(events).not.toContain('acquireLocation');
+  });
+
+  test('immediate analysis retrieves location during the location checklist step', async () => {
+    const gpsCoord = { latitude: 31.7683, longitude: 35.2137 };
+    const { deps, events } = makeDeps({
+      checkType: 'immediate',
+      center: null,
+      acquireLocation: async () => {
+        events.push('acquireLocation');
+        return { ok: true, coordinate: gpsCoord };
+      },
+    });
+    const outcome = await runFlightAnalysis(deps);
+
+    expect(outcome.status).toBe('ready');
+    if (outcome.status !== 'ready') return;
+    expect(events).toContain('acquireLocation');
+    expect(outcome.result.center).toEqual(gpsCoord);
+  });
+
+  test('planned analysis uses the selected center and does not overwrite it with GPS', async () => {
+    const gpsCoord = { latitude: 31.7683, longitude: 35.2137 };
+    const { deps, events } = makeDeps({
+      checkType: 'planned',
+      center: COORD,
+      acquireLocation: async () => {
+        events.push('acquireLocation');
+        return { ok: true, coordinate: gpsCoord };
+      },
+    });
+    const outcome = await runFlightAnalysis(deps);
+
+    expect(outcome.status).toBe('ready');
+    if (outcome.status !== 'ready') return;
+    expect(events).not.toContain('acquireLocation');
+    expect(outcome.result.center).toEqual(COORD);
   });
 
   test('stages start pending and end terminal; awaited steps pass through active', async () => {
@@ -94,6 +133,7 @@ describe('runFlightAnalysis — happy path', () => {
 describe('runFlightAnalysis — criticality', () => {
   test('critical location failure blocks Summary (no ready outcome)', async () => {
     const { deps, snapshots } = makeDeps({
+      checkType: 'immediate',
       center: null,
       acquireLocation: async () => ({ ok: false, kind: 'permission_denied', canOpenSettings: false }),
     });
@@ -106,9 +146,20 @@ describe('runFlightAnalysis — criticality', () => {
   });
 
   test('invalid provided coordinates fall back to GPS acquisition', async () => {
-    const { deps, events } = makeDeps({ center: { latitude: 999, longitude: 999 } });
+    const { deps, events } = makeDeps({ checkType: 'immediate', center: { latitude: 999, longitude: 999 } });
     await runFlightAnalysis(deps);
     expect(events).toContain('acquireLocation');
+  });
+
+  test('planned checks with missing coordinates fail location instead of using GPS', async () => {
+    const { deps, events } = makeDeps({
+      checkType: 'planned',
+      center: null,
+    });
+    const outcome = await runFlightAnalysis(deps);
+
+    expect(outcome.status).toBe('location_error');
+    expect(events).not.toContain('acquireLocation');
   });
 
   test('airspace failure can never produce a green result', async () => {
@@ -144,7 +195,7 @@ describe('runFlightAnalysis — non-critical resilience', () => {
     expect(wind.value).toBeNull();
   });
 
-  test('gusts are never marked success and never appear as a checklist stage', async () => {
+  test('real gusts are passed into persisted parameters without a checklist stage', async () => {
     const { deps, snapshots } = makeDeps();
     const outcome = await runFlightAnalysis(deps);
     if (outcome.status !== 'ready') throw new Error('expected ready');
@@ -153,9 +204,66 @@ describe('runFlightAnalysis — non-critical resilience', () => {
     expect(STAGE_ORDER).not.toContain('gusts' as ChecklistStageId);
     expect(last(snapshots).some((s) => (s.id as string) === 'gusts')).toBe(false);
 
-    // Gusts persist in the result strictly as unavailable.
+    // Gusts persist in the result from the real provider value.
     const gusts = outcome.result.parameters.find((p) => p.key === 'gusts')!;
-    expect(gusts.status).toBe('unavailable');
+    expect(gusts).toMatchObject({
+      value: '18',
+      unit: 'קמ"ש',
+      status: 'ok',
+      unavailable: false,
+    });
+    expect(outcome.result.risk.level).toBe('green');
+  });
+
+  test('missing gusts do not mask an unsuitable average wind result', async () => {
+    const { deps } = makeDeps({
+      fetchWeather: async () => ({ ...GOOD_WEATHER, windSpeed: 38, windGust: null }),
+    });
+    const outcome = await runFlightAnalysis(deps);
+    if (outcome.status !== 'ready') throw new Error('expected ready');
+
+    const wind = outcome.result.parameters.find((p) => p.key === 'wind')!;
+    const gusts = outcome.result.parameters.find((p) => p.key === 'gusts')!;
+    expect(wind).toMatchObject({ value: '38', status: 'unsuitable' });
+    expect(gusts).toMatchObject({
+      value: null,
+      status: 'unavailable',
+      message: MISSING_GUST_REASON,
+      unavailable: true,
+    });
+    expect(outcome.result.weather.windGust).toBeNull();
+    expect(outcome.result.risk.level).toBe('red');
+    expect(outcome.result.risk.reasons).toContain(MISSING_GUST_REASON);
+  });
+
+  test('missing gusts alone make the final result caution with clear Hebrew copy', async () => {
+    const { deps } = makeDeps({
+      fetchWeather: async () => ({ ...GOOD_WEATHER, windSpeed: 10, windGust: null }),
+    });
+    const outcome = await runFlightAnalysis(deps);
+    if (outcome.status !== 'ready') throw new Error('expected ready');
+
+    const gusts = outcome.result.parameters.find((p) => p.key === 'gusts')!;
+    expect(gusts).toMatchObject({
+      value: null,
+      status: 'unavailable',
+      message: MISSING_GUST_REASON,
+    });
+    expect(outcome.result.risk.level).toBe('yellow');
+    expect(outcome.result.risk.reasons).toContain(MISSING_GUST_REASON);
+  });
+
+  test('blocked airspace remains dominant when gust data is also missing', async () => {
+    const { deps } = makeDeps({
+      fetchWeather: async () => ({ ...GOOD_WEATHER, windGust: null }),
+      fetchAirspace: async () => ({ ...OPEN_AIRSPACE, isRestricted: true }),
+    });
+    const outcome = await runFlightAnalysis(deps);
+    if (outcome.status !== 'ready') throw new Error('expected ready');
+
+    expect(outcome.result.risk.level).toBe('red');
+    expect(outcome.result.risk.reasons[0]).toBe('אזור מוגבל פעיל');
+    expect(outcome.result.risk.reasons).toContain(MISSING_GUST_REASON);
   });
 });
 

@@ -13,7 +13,7 @@
  * Store writes: center (Coordinate | null), radius (number), selectedDate, selectedHour
  * Store reads:  center, radius, selectedDate, selectedHour
  */
-import React, { useState, useRef, useCallback, useEffect } from 'react';
+import React, { useState, useRef, useCallback, useEffect, useReducer } from 'react';
 import {
   StyleSheet, Text, View, TouchableOpacity,
   Platform, GestureResponderEvent, Animated,
@@ -27,6 +27,15 @@ import FlightAreaMap, { type FlightAreaMapHandle, type Coordinate } from '@/comp
 import { FlightDatePicker } from '@/components/ui/FlightDatePicker';
 import { useFlightStore } from '@/stores/flightStore';
 import { PlaceSearchBar } from '@/components/map/PlaceSearchBar';
+import { AirspaceLayers } from '@/components/map/AirspaceLayers';
+import { AirspaceLayerControl } from '@/components/map/AirspaceLayerControl';
+import { AirspaceZoneDetails } from '@/components/map/AirspaceZoneDetails';
+import { ZoneLegend } from '@/components/map/ZoneLegend';
+import type { AirspaceFeature } from '@/data/airspace/airspace.types';
+import {
+  createInitialAirspaceVisualState,
+  reduceAirspaceVisualState,
+} from '@/domain/airspaceVisualState';
 import { readValidLocationUpdate } from '@/utils/location';
 
 const DEFAULT_REGION = {
@@ -173,6 +182,11 @@ export default function PlanningScreen() {
   const [dateConfirmed, setDateConfirmed] = useState(!mustPick);
   const [displayRadius, setDisplayRadius] = useState<number | null>(null);
   const [sliderExpanded, setSliderExpanded] = useState(false);
+  const [airspaceVisualState, dispatchAirspaceVisual] = useReducer(
+    reduceAirspaceVisualState,
+    undefined,
+    createInitialAirspaceVisualState,
+  );
 
   // ── Animations ────────────────────────────────────────────────────────────
   const confirmAnim = useRef(new Animated.Value(0)).current;
@@ -295,6 +309,10 @@ export default function PlanningScreen() {
 
   const handleRadiusChange = (v: number) => { setDisplayRadius(null); setRadius(v); };
 
+  const handleAirspaceZonePress = (feature: AirspaceFeature) => {
+    dispatchAirspaceVisual({ type: 'select-zone', feature });
+  };
+
   const handlePhase1Continue = () => {
     if (!center) return;
     setPhase(2);
@@ -348,12 +366,19 @@ export default function PlanningScreen() {
         radius={activeRadius}
         pendingCenter={pendingCenter}
       >
+        <AirspaceLayers
+          visibleZoneTypes={airspaceVisualState.visibleZoneTypes}
+          selectedZoneId={airspaceVisualState.selectedZone?.properties.id}
+          onZonePress={handleAirspaceZonePress}
+        />
+
         {/* Radius label pinned to the confirmed center */}
         {center && (
           <Marker
             coordinate={center}
             anchor={{ x: 0.5, y: 3.2 }}
             tracksViewChanges={false}
+            zIndex={12}
           >
             <View style={styles.radiusMapLabel} pointerEvents="none">
               <Text style={styles.radiusMapLabelText}>
@@ -409,6 +434,21 @@ export default function PlanningScreen() {
           onPress={() => mapRef.current?.animateCamera?.({ zoom: 11 }, { duration: 400 })}>
           <Feather name="minus" size={20} color={colors.graphiteMid} />
         </TouchableOpacity>
+      </View>
+
+      {/* Airspace legend and presentation-only layer control */}
+      <View style={[styles.airspaceControls, { top: CONTROLS_TOP }]}>
+        <TouchableOpacity
+          style={styles.layersButton}
+          onPress={() => dispatchAirspaceVisual({ type: 'open-layer-control' })}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel="בחירת שכבות מרחב אווירי"
+        >
+          <Feather name="layers" size={16} color={colors.skyBlueDark} />
+          <Text style={styles.layersButtonText}>שכבות</Text>
+        </TouchableOpacity>
+        <ZoneLegend />
       </View>
 
       {/* ── Bottom panel ─────────────────────────────────────────────────────── */}
@@ -587,6 +627,18 @@ export default function PlanningScreen() {
           </>
         )}
       </View>
+
+      <AirspaceLayerControl
+        visible={airspaceVisualState.layerControlOpen}
+        visibleZoneTypes={airspaceVisualState.visibleZoneTypes}
+        onToggle={(zoneType) => dispatchAirspaceVisual({ type: 'toggle-zone-type', zoneType })}
+        onClose={() => dispatchAirspaceVisual({ type: 'close-layer-control' })}
+      />
+
+      <AirspaceZoneDetails
+        feature={airspaceVisualState.selectedZone}
+        onClose={() => dispatchAirspaceVisual({ type: 'close-zone-details' })}
+      />
     </View>
   );
 }
@@ -648,6 +700,28 @@ const styles = StyleSheet.create({
   // ── Search + zoom ──────────────────────────────────────────────────────────
   searchBar: { position: 'absolute', left: 16, right: 16, zIndex: 20 },
   zoomControls: { position: 'absolute', right: 16, ...mapBtnBase, borderRadius: 12, overflow: 'hidden' },
+  airspaceControls: {
+    position: 'absolute',
+    left: 16,
+    alignItems: 'flex-start',
+    gap: 8,
+  },
+  layersButton: {
+    minWidth: 88,
+    minHeight: 44,
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 13,
+    ...mapBtnBase,
+    borderRadius: 12,
+  },
+  layersButtonText: {
+    fontFamily: 'DMSans_700Bold',
+    fontSize: 13,
+    color: colors.graphite,
+  },
   mapIconBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   divider: { height: 1, backgroundColor: colors.border, marginHorizontal: 8 },
 

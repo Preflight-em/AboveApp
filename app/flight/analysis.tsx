@@ -17,12 +17,10 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Animated,
   BackHandler,
   Linking,
   Platform,
-  ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -33,11 +31,18 @@ import { Feather } from '@expo/vector-icons';
 import colors from '@/constants/colors';
 import api from '@/services/api';
 import {
+  ANALYSIS_CHECKLIST_MIN_VISIBLE_MS,
+  ANALYSIS_CHECKLIST_STEP_COUNT,
+  ANALYSIS_CHECKLIST_STEP_INTERVAL_MS,
+  buildAnalysisChecklist,
+  remainingChecklistDelayMs,
+  type AnalysisChecklistStep,
+  type AnalysisChecklistStepState,
+} from '@/services/analysisChecklist';
+import {
   initialStages,
   runFlightAnalysis,
   type ChecklistStage,
-  type ChecklistState,
-  type ChecklistTone,
 } from '@/services/analysisFlow';
 import { resolveLocationLabel } from '@/utils/resolveLocationLabel';
 import { withTimeout } from '@/utils/withTimeout';
@@ -45,32 +50,31 @@ import { ensureLocation, type LocationFailureKind } from '@/utils/ensureLocation
 import { useFlightStore } from '@/stores/flightStore';
 import { useUserStore } from '@/stores/userStore';
 import { getLicenseAltitudeLimit } from '@/utils/license';
-import type { Coordinate } from '@/types/flight';
+import type { Coordinate, FlightCheckResult } from '@/types/flight';
+import type { WeatherResponse } from '@/types/weather';
 
 const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
 const API_TIMEOUT_MS = 15_000;
 
 type LocationFailure = { kind: LocationFailureKind; canOpenSettings: boolean };
 
-// ── Tone → colour, kept separate from state so colour is never the only cue ─────
-
-function toneColors(tone: ChecklistTone): { color: string; bg: string } {
-  switch (tone) {
-    case 'success': return { color: colors.safe,          bg: colors.safeLight };
-    case 'warning': return { color: colors.caution,       bg: colors.cautionLight };
-    case 'danger':  return { color: colors.unsafe,        bg: colors.unsafeLight };
-    case 'info':    return { color: colors.skyBlue,       bg: colors.skyBlueLight };
-    case 'neutral': return { color: colors.graphiteLight, bg: colors.surfaceElevated };
+function stepColors(state: AnalysisChecklistStepState): { color: string; bg: string; border: string } {
+  switch (state) {
+    case 'success': return { color: colors.safe, bg: colors.safeLight, border: colors.safe };
+    case 'warning': return { color: colors.caution, bg: colors.cautionLight, border: colors.caution };
+    case 'error':   return { color: colors.unsafe, bg: colors.unsafeLight, border: colors.unsafe };
+    case 'loading': return { color: colors.navy, bg: colors.skyBlueLight, border: colors.skyBlue };
+    case 'pending': return { color: colors.graphiteLight, bg: colors.surfaceElevated, border: colors.border };
   }
 }
 
-function statusIcon(state: ChecklistState, tone: ChecklistTone): React.ComponentProps<typeof Feather>['name'] {
+function stepIcon(state: AnalysisChecklistStepState): React.ComponentProps<typeof Feather>['name'] {
   switch (state) {
-    case 'pending': return 'clock';
-    case 'active':  return 'loader';
+    case 'pending': return 'circle';
+    case 'loading': return 'more-horizontal';
     case 'success': return 'check-circle';
     case 'warning': return 'alert-triangle';
-    case 'failure': return tone === 'danger' ? 'x-circle' : 'help-circle';
+    case 'error':   return 'x-circle';
   }
 }
 
@@ -98,19 +102,24 @@ export default function AnalysisScreen() {
   const radius       = useFlightStore((s) => s.radius);
   const selectedDate = useFlightStore((s) => s.selectedDate ?? new Date());
   const selectedHour = useFlightStore((s) => s.selectedHour ?? new Date().getHours());
+  const checkType    = useFlightStore((s) => s.checkType);
   const setCurrentAnalysis = useFlightStore((s) => s.setCurrentAnalysis);
 
   const licenseType     = useUserStore((s) => s.user?.licenseType ?? '');
   const licenseAltLimit = getLicenseAltitudeLimit(licenseType);
 
   const [stages, setStages] = useState<ChecklistStage[]>(initialStages);
+  const [analysisResult, setAnalysisResult] = useState<FlightCheckResult | null>(null);
   const [locationError, setLocationError] = useState<LocationFailure | null>(null);
+  const [revealedStepCount, setRevealedStepCount] = useState(0);
   const [attempt, setAttempt] = useState(0);
 
   // Cancellation / single-navigation guards. cancelledRef stops stale state
   // updates and navigation after unmount/back; navigatedRef enforces one replace.
   const cancelledRef = useRef(false);
   const navigatedRef = useRef(false);
+  const runStartedAtRef = useRef(Date.now());
+  const navigationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Dedupe reverse-geocoding for the same coordinate across retries in this flow.
   const cityCacheRef = useRef<Map<string, string | null>>(new Map());
 
@@ -124,12 +133,12 @@ export default function AnalysisScreen() {
       && selectedDate.getTime() > today.getTime();
   })();
 
-  const fetchWeather = useCallback((coord: Coordinate): Promise<Record<string, any> | null> => {
+  const fetchWeather = useCallback((coord: Coordinate): Promise<WeatherResponse | null> => {
     const path = isFutureCheck
       ? `/weather/forecast?lat=${coord.latitude}&lon=${coord.longitude}`
         + `&date=${encodeURIComponent(selectedDate.toISOString())}&hour=${selectedHour}`
       : `/weather?lat=${coord.latitude}&lon=${coord.longitude}`;
-    return withTimeout(api.get<any>(path), API_TIMEOUT_MS, { value: { data: null, error: null, status: 0 } })
+    return withTimeout(api.get<WeatherResponse>(path), API_TIMEOUT_MS, { value: { data: null, error: null, status: 0 } })
       .then((res) => res.data ?? null)
       .catch(() => null);
   }, [isFutureCheck, selectedDate, selectedHour]);
@@ -153,12 +162,18 @@ export default function AnalysisScreen() {
   useEffect(() => {
     cancelledRef.current = false;
     navigatedRef.current = false;
+    runStartedAtRef.current = Date.now();
+    if (navigationTimerRef.current) clearTimeout(navigationTimerRef.current);
+    navigationTimerRef.current = null;
+    setAnalysisResult(null);
     setLocationError(null);
     setStages(initialStages());
+    setRevealedStepCount(0);
 
     Animated.timing(fadeAnim, { toValue: 1, duration: 300, useNativeDriver: native }).start();
 
     void runFlightAnalysis({
+      checkType,
       center,
       radius,
       licenseAltLimit,
@@ -176,30 +191,55 @@ export default function AnalysisScreen() {
       }
       if (outcome.status === 'ready') {
         if (navigatedRef.current) return;
-        navigatedRef.current = true;
-        setCurrentAnalysis(outcome.result);
-        router.replace('/flight/summary');
+        setAnalysisResult(outcome.result);
+        const delay = remainingChecklistDelayMs(
+          Date.now() - runStartedAtRef.current,
+          ANALYSIS_CHECKLIST_MIN_VISIBLE_MS,
+        );
+        navigationTimerRef.current = setTimeout(() => {
+          if (cancelledRef.current || navigatedRef.current) return;
+          navigatedRef.current = true;
+          setCurrentAnalysis(outcome.result);
+          router.replace('/flight/summary');
+        }, delay);
       }
     });
 
-    return () => { cancelledRef.current = true; };
+    return () => {
+      cancelledRef.current = true;
+      if (navigationTimerRef.current) clearTimeout(navigationTimerRef.current);
+      navigationTimerRef.current = null;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt]);
+
+  useEffect(() => {
+    if (locationError) return;
+    const interval = setInterval(() => {
+      setRevealedStepCount((current) =>
+        Math.min(current + 1, ANALYSIS_CHECKLIST_STEP_COUNT),
+      );
+    }, ANALYSIS_CHECKLIST_STEP_INTERVAL_MS);
+    return () => clearInterval(interval);
+  }, [attempt, locationError]);
 
   const leaveScreen = useCallback(() => {
     cancelledRef.current = true;
     navigatedRef.current = true; // block any in-flight completion from navigating
+    if (navigationTimerRef.current) clearTimeout(navigationTimerRef.current);
     router.back();
   }, []);
 
   const goHome = useCallback(() => {
     cancelledRef.current = true;
     navigatedRef.current = true;
+    if (navigationTimerRef.current) clearTimeout(navigationTimerRef.current);
     router.replace('/(tabs)');
   }, []);
 
   const retry = useCallback(() => {
     cancelledRef.current = true; // tear down the previous run before re-arming
+    if (navigationTimerRef.current) clearTimeout(navigationTimerRef.current);
     setAttempt((n) => n + 1);
   }, []);
 
@@ -211,6 +251,8 @@ export default function AnalysisScreen() {
     });
     return () => sub.remove();
   }, [leaveScreen]);
+
+  const checklist = buildAnalysisChecklist(stages, analysisResult, revealedStepCount);
 
   return (
     <Animated.View style={[styles.container, { opacity: fadeAnim, paddingTop: TOP_PAD + 8 }]}>
@@ -229,8 +271,8 @@ export default function AnalysisScreen() {
       </View>
 
       <View style={styles.titleBlock}>
-        <Text style={styles.title}>בודקים את תנאי הטיסה</Text>
-        <Text style={styles.subtitle}>אנחנו אוספים את הנתונים הרלוונטיים במיקום שלך.</Text>
+        <Text style={styles.title}>בודקים אם אפשר לטוס כאן</Text>
+        <Text style={styles.subtitle}>אנחנו בודקים את המיקום, מזג האוויר והגבלות הטיסה בזמן אמת</Text>
       </View>
 
       {locationError ? (
@@ -241,15 +283,16 @@ export default function AnalysisScreen() {
           onHome={goHome}
         />
       ) : (
-        <ScrollView
-          style={styles.list}
-          contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
-        >
-          {stages.map((stage) => (
-            <ChecklistRow key={stage.id} stage={stage} />
-          ))}
-        </ScrollView>
+        <View style={styles.cardWrap}>
+          <View style={styles.progressCard}>
+            {checklist.map((step, index) => (
+              <React.Fragment key={step.id}>
+                <ChecklistStep step={step} />
+                {index < checklist.length - 1 ? <View style={styles.stepDivider} /> : null}
+              </React.Fragment>
+            ))}
+          </View>
+        </View>
       )}
     </Animated.View>
   );
@@ -257,34 +300,22 @@ export default function AnalysisScreen() {
 
 // ── Rows & error state ────────────────────────────────────────────────────────
 
-function ChecklistRow({ stage }: { stage: ChecklistStage }) {
-  const { color, bg } = toneColors(stage.tone);
-  const isActive = stage.state === 'active';
+function ChecklistStep({ step }: { step: AnalysisChecklistStep }) {
+  const { color, bg, border } = stepColors(step.state);
 
   return (
     <View
-      style={styles.row}
+      style={styles.stepRow}
       accessible
-      accessibilityLabel={`${stage.label}${stage.value ? `, ${stage.value}` : ''}, ${stage.statusText}`}
+      accessibilityLabel={`${step.label}, ${step.statusText}`}
     >
-      <View style={[styles.rowIconWrap, { backgroundColor: bg }]}>
-        {isActive
-          ? <ActivityIndicator size="small" color={color} />
-          : <Feather name={stage.icon as any} size={18} color={color} />}
+      <View style={[styles.stepIconWrap, { backgroundColor: bg, borderColor: border }]}>
+        <Feather name={stepIcon(step.state)} size={18} color={color} />
       </View>
 
-      <View style={styles.rowMid}>
-        <Text style={styles.rowLabel} numberOfLines={2}>{stage.label}</Text>
-        {stage.value ? (
-          <Text style={styles.rowValue} numberOfLines={1}>{stage.value}</Text>
-        ) : null}
-      </View>
-
-      <View style={[styles.statusPill, { backgroundColor: bg }]}>
-        {isActive
-          ? <ActivityIndicator size="small" color={color} />
-          : <Feather name={statusIcon(stage.state, stage.tone)} size={13} color={color} />}
-        <Text style={[styles.statusText, { color }]} numberOfLines={1}>{stage.statusText}</Text>
+      <View style={styles.stepTextCol}>
+        <Text style={styles.stepLabel} numberOfLines={2}>{step.label}</Text>
+        <Text style={[styles.stepStatusText, { color }]} numberOfLines={1}>{step.statusText}</Text>
       </View>
     </View>
   );
@@ -354,28 +385,44 @@ const styles = StyleSheet.create({
   backText: { fontFamily: 'DMSans_500Medium', fontSize: 16, color: colors.graphite },
   headerSpacer: { width: 24 },
 
-  titleBlock: { alignItems: 'center', marginBottom: 20, paddingHorizontal: 8 },
-  title:    { fontFamily: 'DMSans_700Bold', fontSize: 22, color: colors.graphite, marginBottom: 6, textAlign: 'center' },
-  subtitle: { fontFamily: 'DMSans_400Regular', fontSize: 14, color: colors.graphiteLight, textAlign: 'center', lineHeight: 20 },
+  titleBlock: { alignItems: 'center', marginBottom: 26, paddingHorizontal: 8 },
+  title:    { fontFamily: 'DMSans_700Bold', fontSize: 25, color: colors.graphite, marginBottom: 9, textAlign: 'center', lineHeight: 32 },
+  subtitle: { fontFamily: 'DMSans_400Regular', fontSize: 15, color: colors.graphiteMid, textAlign: 'center', lineHeight: 22, maxWidth: 310 },
 
-  list: { flex: 1 },
-  listContent: { gap: 10, paddingBottom: 12 },
-
-  row: {
-    flexDirection: 'row-reverse', alignItems: 'center', gap: 12,
-    backgroundColor: colors.surface, borderRadius: 14, padding: 12,
-    borderWidth: 1, borderColor: colors.border,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 1,
+  cardWrap: { flex: 1, justifyContent: 'center', paddingBottom: 42 },
+  progressCard: {
+    backgroundColor: colors.surface,
+    borderRadius: 22,
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.07,
+    shadowRadius: 18,
+    elevation: 3,
   },
-  rowIconWrap: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-  rowMid:   { flex: 1, minWidth: 0 },
-  rowLabel: { fontFamily: 'DMSans_700Bold', fontSize: 15, color: colors.graphite, textAlign: 'right' },
-  rowValue: { fontFamily: 'DMSans_400Regular', fontSize: 12, color: colors.graphiteLight, textAlign: 'right', marginTop: 2 },
-  statusPill: {
-    flexDirection: 'row-reverse', alignItems: 'center', gap: 5,
-    paddingHorizontal: 10, paddingVertical: 7, borderRadius: 10, flexShrink: 0, maxWidth: '46%',
+  stepRow: {
+    minHeight: 66,
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 13,
+    paddingVertical: 11,
   },
-  statusText: { fontFamily: 'DMSans_500Medium', fontSize: 12, flexShrink: 1 },
+  stepIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  stepTextCol: { flex: 1, minWidth: 0, alignItems: 'flex-end' },
+  stepLabel: { fontFamily: 'DMSans_700Bold', fontSize: 16, color: colors.graphite, textAlign: 'right', lineHeight: 22 },
+  stepStatusText: { fontFamily: 'DMSans_500Medium', fontSize: 12, textAlign: 'right', marginTop: 2 },
+  stepDivider: { height: 1, backgroundColor: colors.border, marginRight: 51 },
 
   errorState: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, gap: 12 },
   errorIconWrap: {

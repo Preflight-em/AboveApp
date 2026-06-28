@@ -32,6 +32,7 @@ import type {
   RuntimeRiskLevel,
 } from '@/types/flight';
 import { confirmedAgainstRecommendationForLevel } from '@/utils/flightRecords';
+import { effectiveParameterStatus } from '@/utils/flightParameterStatus';
 import { toPersistedFlightStatus } from '@/utils/flightStatus';
 
 const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
@@ -127,11 +128,6 @@ function verdictForLevel(level: RuntimeRiskLevel): {
   }
 }
 
-function effectiveParameterStatus(parameter: FlightParameterSnapshot): FlightParameterStatus {
-  if (parameter.key === 'gusts' || parameter.unavailable) return 'unavailable';
-  return parameter.status;
-}
-
 function parameterValue(parameter: FlightParameterSnapshot): string {
   if (effectiveParameterStatus(parameter) === 'unavailable' || parameter.value === null) return '—';
   return parameter.unit ? `${parameter.value} ${parameter.unit}` : parameter.value;
@@ -140,9 +136,7 @@ function parameterValue(parameter: FlightParameterSnapshot): string {
 function ParameterRow({ parameter }: { parameter: FlightParameterSnapshot }) {
   const status = effectiveParameterStatus(parameter);
   const statusMeta = STATUS_META[status];
-  const explanation = parameter.key === 'gusts'
-    ? 'אין מקור נתונים אמיתי למשבים בבדיקה זו.'
-    : parameter.message;
+  const explanation = parameter.message;
 
   return (
     <View
@@ -245,6 +239,7 @@ export default function SummaryScreen() {
           condition: data.weather.condition,
           windSpeed: data.weather.windSpeed,
           windDirection: data.weather.windDirection ?? null,
+          windGust: data.weather.windGust ?? null,
           visibility: data.weather.visibility,
           humidity: data.weather.humidity ?? null,
           weatherAvailable: data.weather.weatherAvailable ?? true,
