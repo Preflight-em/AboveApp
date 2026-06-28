@@ -9,30 +9,20 @@
  *
  * Response shape (both routes):
  *   { windSpeed, windDirection, windGust, visibility, temperature, condition, humidity, locationName }
+ *
+ * The response shape and gust parsing live in ./normalize.ts (pure, unit-tested).
+ * windGust is taken ONLY from Open-Meteo's wind_gusts_10m — never derived from
+ * wind_speed_10m. Missing gust → windGust: null.
  */
 
 import { CORS, json, subPath } from "../_shared/cors.ts";
-
-/** WMO Weather Interpretation Code → human-readable condition string */
-function wmoCondition(code: number): string {
-  if (code === 0)              return "Clear";
-  if (code <= 3)               return "Partly Cloudy";
-  if (code <= 9)               return "Fog";
-  if (code <= 19)              return "Drizzle";
-  if (code <= 29)              return "Rain";
-  if (code <= 39)              return "Snow";
-  if (code <= 49)              return "Fog";
-  if (code <= 59)              return "Drizzle";
-  if (code <= 69)              return "Rain";
-  if (code <= 79)              return "Snow";
-  if (code <= 84)              return "Rain Showers";
-  if (code <= 99)              return "Thunderstorm";
-  return "Unknown";
-}
-
-function roundedNumberOrNull(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? Math.round(value) : null;
-}
+import {
+  describeGust,
+  normalizeCurrentWeather,
+  normalizeForecastWeather,
+  resolveForecastIndex,
+  type WeatherPayload,
+} from "./normalize.ts";
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -61,29 +51,22 @@ Deno.serve(async (req: Request) => {
         `&hourly=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code,visibility` +
         `&wind_speed_unit=kmh&timezone=auto&forecast_days=4`;
 
+      console.log("[weather] forecast Open-Meteo URL:", apiUrl);
+
       const res = await fetch(apiUrl);
       if (!res.ok) throw new Error(`Open-Meteo ${res.status}`);
       const data = await res.json();
 
-      let idx = (data.hourly?.time as string[] | undefined)?.indexOf(targetTime) ?? -1;
-      if (idx < 0) idx = Math.min(hour, (data.hourly?.time?.length ?? 1) - 1);
+      const idx = resolveForecastIndex(data, targetTime, hour);
+      const rawGust = data?.hourly?.wind_gusts_10m?.[idx];
+      const payload: WeatherPayload = normalizeForecastWeather(data, idx);
 
-      const fWind  = data.hourly.wind_speed_10m?.[idx];
-      const fGust  = data.hourly.wind_gusts_10m?.[idx];
-      const fVis   = data.hourly.visibility?.[idx];
-      const fTemp  = data.hourly.temperature_2m?.[idx];
-      const fCode  = data.hourly.weather_code?.[idx];
-      const fHumid = data.hourly.relative_humidity_2m?.[idx];
-      return json({
-        windSpeed:     roundedNumberOrNull(fWind),
-        windDirection: roundedNumberOrNull(data.hourly.wind_direction_10m?.[idx]),
-        windGust:      roundedNumberOrNull(fGust),
-        visibility:    roundedNumberOrNull(fVis),
-        temperature:   roundedNumberOrNull(fTemp),
-        condition:     fCode  != null ? wmoCondition(fCode) : null,
-        humidity:      roundedNumberOrNull(fHumid),
-        locationName:  "",
-      });
+      console.log(
+        "[weather] forecast hasGustsArray:",
+        Array.isArray(data?.hourly?.wind_gusts_10m),
+        describeGust(rawGust, payload.windGust),
+      );
+      return json(payload);
     }
 
     // ── Current conditions ────────────────────────────────────────────────────
@@ -92,21 +75,21 @@ Deno.serve(async (req: Request) => {
       `&current=temperature_2m,relative_humidity_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,weather_code,visibility` +
       `&wind_speed_unit=kmh&timezone=auto`;
 
+    console.log("[weather] current Open-Meteo URL:", apiUrl);
+
     const res = await fetch(apiUrl);
     if (!res.ok) throw new Error(`Open-Meteo ${res.status}`);
     const data = await res.json();
-    const c    = data.current;
 
-    return json({
-      windSpeed:     roundedNumberOrNull(c.wind_speed_10m),
-      windDirection: roundedNumberOrNull(c.wind_direction_10m),
-      windGust:      roundedNumberOrNull(c.wind_gusts_10m),
-      visibility:    roundedNumberOrNull(c.visibility),
-      temperature:   roundedNumberOrNull(c.temperature_2m),
-      condition:     c.weather_code          != null ? wmoCondition(c.weather_code)        : null,
-      humidity:      roundedNumberOrNull(c.relative_humidity_2m),
-      locationName:  "",
-    });
+    const rawGust = data?.current?.wind_gusts_10m;
+    const payload: WeatherPayload = normalizeCurrentWeather(data);
+
+    console.log(
+      "[weather] current hasGustField:",
+      data?.current != null && "wind_gusts_10m" in data.current,
+      describeGust(rawGust, payload.windGust),
+    );
+    return json(payload);
   } catch (err) {
     console.error("[weather]", err);
     return json({ error: "Failed to fetch weather data" }, 502);

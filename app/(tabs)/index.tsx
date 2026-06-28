@@ -29,7 +29,8 @@ import type { FlightRecord } from '@/types/flight';
 import { useFlightStore } from '@/stores/flightStore';
 import { useUserStore } from '@/stores/userStore';
 import { useOnboardingStore } from '@/stores/onboardingStore';
-import { useDroneStore, useActiveDrone } from '@/stores/droneStore';
+import { useDroneStore } from '@/stores/droneStore';
+import { selectHomeDroneState, homeDroneCta } from '@/utils/homeDroneState';
 import { OnboardingOverlay } from '@/components/ui/OnboardingOverlay';
 import { normalizePersistedFlightStatus } from '@/utils/flightStatus';
 
@@ -113,7 +114,13 @@ export default function HomeScreen() {
   const hasSeenOnboarding = useOnboardingStore((s) => s.hasSeenOnboarding);
   const markOnboardingSeen = useOnboardingStore((s) => s.markOnboardingSeen);
 
-  const activeDrone = useActiveDrone();
+  // Derive everything about the drone card from the ONE source of truth
+  // (the droneStore fleet). No home-only drone state.
+  const drones = useDroneStore((s) => s.drones);
+  const activeDroneId = useDroneStore((s) => s.activeDroneId);
+  const droneState = selectHomeDroneState(drones, activeDroneId);
+  const activeDrone = droneState.activeDrone;
+  const droneCta = homeDroneCta(droneState.status);
   const justAdded = useDroneStore((s) => s.justAdded);
   const clearJustAdded = useDroneStore((s) => s.clearJustAdded);
 
@@ -178,12 +185,10 @@ export default function HomeScreen() {
   const recentFlights = confirmedFlights.slice(0, HOME_RECENT_FLIGHTS_LIMIT);
 
   const handleCheckNow = async () => {
-    // Guard: a flight check is meaningless without an active drone. Even if the
-    // button was somehow enabled, never start a check — send the user to add one.
-    if (!activeDrone) {
-      router.push('/drone/new');
-      return;
-    }
+    // Guard: a flight check requires a PRIMARY drone. The button is disabled
+    // without one; even if it were somehow tapped, never start a check — the
+    // prominent setup card below already guides the user to add/choose a drone.
+    if (!droneState.canCheck) return;
 
     try {
       setCheckLoading(true);
@@ -245,40 +250,94 @@ export default function HomeScreen() {
           </Text>
         </View>
 
-        {/* ── Quick actions ────────────────────────────────────────────── */}
-        <View style={styles.actionsRow}>
+        {/* ── Primary & secondary actions ──────────────────────────────── */}
+        <View style={styles.actionsCol}>
+          {/* Primary — immediate, location-based check. The main action. */}
           <TouchableOpacity
-            style={[
-              styles.actionBtn,
-              styles.actionBtnPrimary,
-              !activeDrone && styles.actionBtnDisabled,
-            ]}
+            style={[styles.primaryCard, !droneState.canCheck && styles.primaryCardDisabled]}
             onPress={handleCheckNow}
-            disabled={checkLoading || !activeDrone}
-            activeOpacity={0.85}
+            disabled={checkLoading || !droneState.canCheck}
+            activeOpacity={0.9}
+            accessibilityRole="button"
+            accessibilityLabel="בדוק עכשיו — בדיקה מהירה לפי המיקום והתנאים בזמן אמת"
+            accessibilityState={{ disabled: checkLoading || !droneState.canCheck }}
           >
             {checkLoading ? (
               <ActivityIndicator color="#fff" size="small" />
             ) : (
               <>
-                <Feather name="navigation" size={20} color="#fff" />
-                <Text style={styles.actionBtnPrimaryText}>בדוק עכשיו</Text>
+                <View style={styles.primaryIconWrap}>
+                  <Feather name="navigation" size={22} color="#fff" />
+                </View>
+                <View style={styles.actionTextCol}>
+                  <Text style={styles.primaryTitle}>בדוק עכשיו</Text>
+                  <Text style={styles.primarySubtitle} numberOfLines={2}>
+                    בדיקה מהירה לפי המיקום והתנאים בזמן אמת
+                  </Text>
+                </View>
+                <Feather name="chevron-left" size={20} color="rgba(255,255,255,0.65)" />
               </>
             )}
           </TouchableOpacity>
 
+          {/* Secondary — advanced planning flow. Lighter, outline style. */}
           <TouchableOpacity
-            style={[styles.actionBtn, styles.actionBtnSecondary]}
+            style={styles.secondaryCard}
             onPress={() => router.push('/(tabs)/planning')}
             activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel="תכנן טיסה — בדיקה מראש לפי מיקום, תאריך ושעה"
           >
-            <Feather name="calendar" size={20} color={colors.navy} />
-            <Text style={styles.actionBtnSecondaryText}>תכנן טיסה</Text>
+            <View style={styles.secondaryIconWrap}>
+              <Feather name="calendar" size={20} color={colors.navy} />
+            </View>
+            <View style={styles.actionTextCol}>
+              <View style={styles.secondaryTitleRow}>
+                <Text style={styles.secondaryTitle}>תכנן טיסה</Text>
+                <View style={styles.advChip}>
+                  <Text style={styles.advChipText}>מתקדם</Text>
+                </View>
+              </View>
+              <Text style={styles.secondarySubtitle} numberOfLines={2}>
+                בדיקה מראש לפי מיקום, תאריך ושעה
+              </Text>
+            </View>
+            <Feather name="chevron-left" size={18} color={colors.graphiteLight} />
           </TouchableOpacity>
         </View>
 
-        {!activeDrone && (
-          <Text style={styles.checkDisabledHint}>יש להוסיף רחפן לפני ביצוע הבדיקה</Text>
+        {/* ── Drone setup state — prominent, calm setup step (not an error) ── */}
+        {droneCta && (
+          <View style={styles.setupCard}>
+            <View style={styles.setupHeaderRow}>
+              <View style={styles.setupIcon}>
+                <Feather
+                  name={droneState.status === 'no-drones' ? 'plus-circle' : 'radio'}
+                  size={22}
+                  color={colors.skyBlue}
+                />
+              </View>
+              <View style={styles.actionTextCol}>
+                <Text style={styles.setupTitle}>{droneCta.title}</Text>
+                <Text style={styles.setupSubtitle} numberOfLines={2}>{droneCta.subtitle}</Text>
+              </View>
+            </View>
+            <TouchableOpacity
+              style={styles.setupCta}
+              onPress={() => router.push(droneCta.route)}
+              activeOpacity={0.9}
+              accessibilityRole="button"
+              accessibilityLabel={droneCta.label}
+            >
+              <Text style={styles.setupCtaText}>{droneCta.label}</Text>
+              <Feather name="chevron-left" size={18} color="#fff" />
+            </TouchableOpacity>
+            {droneState.status === 'no-drones' && (
+              <Text style={styles.setupHelper}>
+                לאחר ההוספה הרחפן יופיע כאן כברירת המחדל לבדיקה
+              </Text>
+            )}
+          </View>
         )}
 
         {/* ── Check startup error ──────────────────────────────────────── */}
@@ -351,42 +410,6 @@ export default function HomeScreen() {
                   <Text style={styles.profileStatValue}>{confirmedFlightsCount}</Text>
                 </View>
               </TouchableOpacity>
-            </View>
-
-            {/* Drone actions / empty-state — kept inside the same card */}
-            <View style={styles.droneActions}>
-              {activeDrone ? (
-                <>
-                  <TouchableOpacity
-                    style={styles.droneActionBtn}
-                    onPress={() => router.push('/drone/manage')}
-                    activeOpacity={0.7}
-                  >
-                    <Feather name="repeat" size={14} color={colors.skyBlue} />
-                    <Text style={styles.droneActionText}>החלפת רחפן</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={styles.droneActionBtn}
-                    onPress={() => router.push('/drone/new')}
-                    activeOpacity={0.7}
-                  >
-                    <Feather name="plus" size={14} color={colors.skyBlue} />
-                    <Text style={styles.droneActionText}>הוספת רחפן</Text>
-                  </TouchableOpacity>
-                </>
-              ) : (
-                <>
-                  <Text style={styles.noDroneText}>עדיין לא נוסף רחפן</Text>
-                  <TouchableOpacity
-                    style={styles.droneActionBtn}
-                    onPress={() => router.push('/drone/new')}
-                    activeOpacity={0.7}
-                  >
-                    <Feather name="plus" size={14} color={colors.skyBlue} />
-                    <Text style={styles.droneActionText}>הוספת רחפן</Text>
-                  </TouchableOpacity>
-                </>
-              )}
             </View>
           </View>
         )}
@@ -493,15 +516,104 @@ const styles = StyleSheet.create({
   greetingBlock: { marginBottom: 20 },
   greeting: { ...type.title2, color: colors.graphite, textAlign: 'right' },
 
-  // Quick actions
-  actionsRow: { flexDirection: 'row', gap: 12, marginBottom: 16 },
-  actionBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 16, borderRadius: 16 },
-  actionBtnPrimary: { backgroundColor: colors.navy },
-  actionBtnPrimaryText: { ...type.headline, color: '#fff', fontSize: 15, textAlign: 'right' },
-  actionBtnSecondary: { backgroundColor: colors.surface, borderWidth: 1.5, borderColor: colors.border },
-  actionBtnSecondaryText: { ...type.headline, color: colors.navy, fontSize: 15, textAlign: 'right' },
-  actionBtnDisabled: { backgroundColor: colors.graphiteLight, shadowOpacity: 0, elevation: 0 },
-  checkDisabledHint: { ...type.footnote, color: colors.graphiteMid, textAlign: 'right', marginBottom: 16, marginTop: -4 },
+  // Primary & secondary actions — stacked cards with a strong hierarchy.
+  actionsCol: { gap: 12, marginBottom: 16 },
+  actionTextCol: { flex: 1, minWidth: 0 },
+
+  // Primary — dominant filled navy card (the main action on the screen).
+  primaryCard: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 14,
+    minHeight: 76,
+    paddingVertical: 16,
+    paddingHorizontal: 18,
+    borderRadius: 18,
+    backgroundColor: colors.navy,
+    shadowColor: colors.navy,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.22,
+    shadowRadius: 14,
+    elevation: 5,
+  },
+  primaryCardDisabled: { backgroundColor: colors.graphiteLight, shadowOpacity: 0, elevation: 0 },
+  primaryIconWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryTitle: { ...type.headline, color: '#fff', textAlign: 'right' },
+  primarySubtitle: { ...type.footnote, color: 'rgba(255,255,255,0.78)', textAlign: 'right', marginTop: 2 },
+
+  // Secondary — lighter outline card; reads as an advanced feature.
+  secondaryCard: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 14,
+    minHeight: 72,
+    paddingVertical: 14,
+    paddingHorizontal: 18,
+    borderRadius: 18,
+    backgroundColor: colors.surface,
+    borderWidth: 1.5,
+    borderColor: colors.border,
+  },
+  secondaryIconWrap: {
+    width: 42,
+    height: 42,
+    borderRadius: 13,
+    backgroundColor: colors.skyBlueLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryTitleRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 8 },
+  secondaryTitle: { ...type.headline, color: colors.navy, textAlign: 'right' },
+  secondarySubtitle: { ...type.footnote, color: colors.graphiteMid, textAlign: 'right', marginTop: 2 },
+  advChip: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 8,
+    backgroundColor: colors.skyBlueLight,
+    borderWidth: 1,
+    borderColor: '#BAE6FD',
+  },
+  advChipText: { fontFamily: 'DMSans_500Medium', fontSize: 10, color: colors.navyMid, lineHeight: 14 },
+
+  // Drone setup card — prominent but calm (a setup step, not an error).
+  setupCard: {
+    backgroundColor: colors.skyBlueLight,
+    borderRadius: 18,
+    borderWidth: 1.5,
+    borderColor: '#BAE6FD',
+    padding: 16,
+    marginBottom: 16,
+    gap: 12,
+  },
+  setupHeaderRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 12 },
+  setupIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  setupTitle: { ...type.headline, color: colors.navy, textAlign: 'right' },
+  setupSubtitle: { ...type.footnote, color: colors.navyMid, textAlign: 'right', marginTop: 2 },
+  setupCta: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 48,
+    borderRadius: 14,
+    backgroundColor: colors.navy,
+  },
+  setupCtaText: { ...type.headline, color: '#fff', fontSize: 15 },
+  setupHelper: { ...type.caption1, color: colors.navyMid, textAlign: 'right' },
 
   // Error
   errorBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginBottom: 16, backgroundColor: colors.skyBlueLight, padding: 12, borderRadius: 12 },
@@ -519,12 +631,6 @@ const styles = StyleSheet.create({
   profileStatTextCol: { flex: 1, minWidth: 0 },
   profileStatLabel: { ...type.caption1, color: colors.graphiteLight, marginBottom: 1, textAlign: 'right' },
   profileStatValue: { ...type.subhead, color: colors.graphite, textAlign: 'right' },
-
-  // Drone actions — compact row inside the profile card
-  droneActions:    { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'flex-start', gap: 20, marginTop: 14, paddingTop: 12, borderTopWidth: 1, borderTopColor: colors.border },
-  droneActionBtn:  { flexDirection: 'row-reverse', alignItems: 'center', gap: 5 },
-  droneActionText: { ...type.footnote, color: colors.skyBlue, fontFamily: 'DMSans_700Bold' },
-  noDroneText:     { ...type.footnote, color: colors.graphiteMid, textAlign: 'right', flex: 1 },
 
   // Success toast
   toast:     { position: 'absolute', bottom: 28, alignSelf: 'center', flexDirection: 'row-reverse', alignItems: 'center', gap: 8, backgroundColor: colors.safe, paddingVertical: 12, paddingHorizontal: 18, borderRadius: 999, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.2, shadowRadius: 10, elevation: 6 },

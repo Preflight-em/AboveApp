@@ -35,6 +35,8 @@ interface DroneState {
 
   /** Adds a drone, makes it the active one, and returns it. */
   addDrone: (input: NewDroneInput) => Drone;
+  /** Updates an existing drone's fields (no-op if the id is unknown). */
+  updateDrone: (id: string, patch: Partial<NewDroneInput>) => void;
   /** Removes a drone. If it was active, falls back to another drone or null. */
   removeDrone: (id: string) => void;
   /** Sets the active drone (ignored if the id is unknown). */
@@ -64,6 +66,13 @@ export const useDroneStore = create<DroneState>()(
         }));
         return drone;
       },
+
+      updateDrone: (id, patch) =>
+        set((state) => ({
+          drones: state.drones.map((d) =>
+            d.id === id ? { ...d, ...patch } : d,
+          ),
+        })),
 
       removeDrone: (id) =>
         set((state) => {

@@ -1,10 +1,15 @@
 /**
- * Add-drone screen.
+ * Add-/edit-drone screen.
  *
- * Collects the fields for a new drone, validates them per-field, and on success
- * persists via droneStore.addDrone — which makes the drone primary only if no
- * primary exists yet (the first drone). On success it returns to the previous
- * screen (home or the manage list), which reflects the updated list.
+ * In ADD mode (no params) it collects the fields for a new drone, validates them
+ * per-field, and on success persists via droneStore.addDrone — which makes the
+ * drone primary only if no primary exists yet (the first drone).
+ *
+ * In EDIT mode (?id=<droneId>) it pre-fills from the existing drone and saves via
+ * droneStore.updateDrone, leaving the primary selection untouched.
+ *
+ * On success it returns to the previous screen (the manage list / profile),
+ * which reflects the updated list.
  *
  * Field semantics (kept deliberately separate — see spec):
  *   - "שם הרחפן"   → free-text personal nickname; NEVER opens a list.
@@ -31,7 +36,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import colors from '@/constants/colors';
 import { type } from '@/constants/typography';
@@ -42,13 +47,14 @@ const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
 
 type FieldKey = 'name' | 'makeModel' | 'weightGrams';
 
-type FormData = Record<FieldKey, string>;
+type FormData = Record<FieldKey, string> & { registrationNumber: string };
 type Errors = Partial<Record<FieldKey, string>>;
 
 const EMPTY_FORM: FormData = {
   name: '',
   makeModel: '',
   weightGrams: '',
+  registrationNumber: '',
 };
 
 /** Parses a positive number from free text; returns null when invalid. */
@@ -67,10 +73,29 @@ function splitMakeModel(s: string): { manufacturer: string; model: string } {
 
 export default function AddDroneScreen() {
   const addDrone = useDroneStore((s) => s.addDrone);
+  const updateDrone = useDroneStore((s) => s.updateDrone);
+
+  // Edit mode when an ?id= param points at an existing drone.
+  const { id } = useLocalSearchParams<{ id?: string }>();
+  const editingDrone = useDroneStore((s) =>
+    id ? (s.drones.find((d) => d.id === id) ?? null) : null,
+  );
+  const isEditing = editingDrone != null;
 
   const [form, setForm] = useState<FormData>(EMPTY_FORM);
   const [errors, setErrors] = useState<Errors>({});
   const [pickerOpen, setPickerOpen] = useState(false);
+
+  // Pre-fill once when entering edit mode.
+  useEffect(() => {
+    if (!editingDrone) return;
+    setForm({
+      name: editingDrone.name,
+      makeModel: `${editingDrone.manufacturer} ${editingDrone.model}`.trim(),
+      weightGrams: String(editingDrone.weightGrams),
+      registrationNumber: editingDrone.registrationNumber ?? '',
+    });
+  }, [editingDrone?.id]);
 
   // Update one field and clear only that field's error.
   const setField = (key: FieldKey, value: string) => {
@@ -105,15 +130,23 @@ export default function AddDroneScreen() {
     }
 
     const { manufacturer, model } = splitMakeModel(form.makeModel);
-    addDrone({
+    const fields = {
       name: form.name.trim(),
       manufacturer,
       model,
       weightGrams: weight!,
-    });
+      registrationNumber: form.registrationNumber.trim() || null,
+    };
+
+    if (isEditing) updateDrone(editingDrone!.id, fields);
+    else addDrone(fields);
 
     router.back();
   };
+
+  // Live weight (auto-filled or typed) → drive the >250g registration nudge.
+  const liveWeight = parsePositive(form.weightGrams);
+  const registrationRequired = liveWeight != null && liveWeight >= 250;
 
   return (
     <KeyboardAvoidingView
@@ -125,7 +158,7 @@ export default function AddDroneScreen() {
         <TouchableOpacity onPress={() => router.back()} style={styles.closeBtn} activeOpacity={0.7}>
           <Feather name="x" size={22} color={colors.graphite} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>הוספת רחפן</Text>
+        <Text style={styles.headerTitle}>{isEditing ? 'עריכת רחפן' : 'הוספת רחפן'}</Text>
         <View style={{ width: 36 }} />
       </View>
 
@@ -135,7 +168,9 @@ export default function AddDroneScreen() {
         showsVerticalScrollIndicator={false}
       >
         <Text style={styles.intro}>
-          הוסיפי את פרטי הרחפן שבו תשתמשי. כל השדות הם שדות חובה.
+          {isEditing
+            ? 'עדכני את פרטי הרחפן. מספר הרישום הוא אופציונלי.'
+            : 'הוסיפי את פרטי הרחפן שבו תשתמשי. מספר הרישום הוא אופציונלי.'}
         </Text>
 
         <View style={styles.card}>
@@ -174,7 +209,7 @@ export default function AddDroneScreen() {
           </View>
 
           {/* Weight — auto-filled on model select, still editable */}
-          <View style={styles.field}>
+          <View style={styles.fieldSpacing}>
             <Text style={styles.fieldLabel}>משקל (גרם)</Text>
             <TextInput
               style={[styles.fieldInput, errors.weightGrams ? styles.fieldInputError : null]}
@@ -187,6 +222,29 @@ export default function AddDroneScreen() {
             />
             {!!errors.weightGrams && <Text style={styles.fieldError}>{errors.weightGrams}</Text>}
           </View>
+
+          {/* Registration number — optional; nudged when the craft is >250g */}
+          <View style={styles.field}>
+            <View style={styles.optionalLabelRow}>
+              <Text style={styles.fieldLabel}>סימון רישום כלי</Text>
+              <View style={styles.optionalBadge}>
+                <Text style={styles.optionalBadgeText}>אופציונלי</Text>
+              </View>
+            </View>
+            <TextInput
+              style={styles.fieldInput}
+              value={form.registrationNumber}
+              onChangeText={(t) => setForm((prev) => ({ ...prev, registrationNumber: t }))}
+              placeholder="מספר רישום הכלי"
+              placeholderTextColor={colors.graphiteLight}
+              autoCorrect={false}
+              autoCapitalize="characters"
+              textAlign="right"
+            />
+            <Text style={[styles.legalNote, registrationRequired && styles.legalNoteRequired]}>
+              * עפ״י חוק, כל כלי מעל 250 ג׳ (משקל כולל) מחויב ברישום
+            </Text>
+          </View>
         </View>
       </ScrollView>
 
@@ -194,7 +252,7 @@ export default function AddDroneScreen() {
       <View style={styles.saveBar}>
         <TouchableOpacity style={styles.saveBtn} onPress={handleSave} activeOpacity={0.85}>
           <Feather name="check" size={20} color="#fff" />
-          <Text style={styles.saveBtnText}>שמירת רחפן</Text>
+          <Text style={styles.saveBtnText}>{isEditing ? 'שמירת שינויים' : 'שמירת רחפן'}</Text>
         </TouchableOpacity>
       </View>
 
@@ -312,6 +370,13 @@ const styles = StyleSheet.create({
   fieldInput:   { ...type.callout, color: colors.graphite, backgroundColor: colors.bg, borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, paddingVertical: 12, paddingHorizontal: 14 },
   fieldInputError: { borderColor: colors.unsafe },
   fieldError:   { ...type.caption1, color: colors.unsafe, textAlign: 'right', marginTop: 6 },
+
+  // Optional / registration
+  optionalLabelRow:  { flexDirection: 'row-reverse', alignItems: 'center', gap: 8, marginBottom: 6 },
+  optionalBadge:     { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 8, backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.border },
+  optionalBadgeText: { fontFamily: 'DMSans_500Medium', fontSize: 10, color: colors.graphiteLight },
+  legalNote:         { ...type.caption1, color: colors.graphiteLight, textAlign: 'right', marginTop: 8, lineHeight: 18 },
+  legalNoteRequired: { color: colors.caution },
 
   // Select field (make + model)
   selectField:     { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.bg, borderWidth: 1.5, borderColor: colors.border, borderRadius: 12, paddingVertical: 12, paddingHorizontal: 14 },

@@ -108,6 +108,38 @@ describe('runFlightAnalysis — happy path', () => {
     expect(outcome.result.center).toEqual(COORD);
   });
 
+  test('immediate result carries the GPS center, resolved label and analyzed radius', async () => {
+    const gpsCoord = { latitude: 31.7683, longitude: 35.2137 };
+    const { deps } = makeDeps({
+      checkType: 'immediate',
+      center: null,
+      radius: 300,
+      acquireLocation: async () => ({ ok: true, coordinate: gpsCoord }),
+      resolveCity: async () => 'ירושלים',
+    });
+    const outcome = await runFlightAnalysis(deps);
+
+    expect(outcome.status).toBe('ready');
+    if (outcome.status !== 'ready') return;
+    expect(outcome.result.center).toEqual(gpsCoord);
+    expect(outcome.result.radius).toBe(300);
+    expect(outcome.result.weather.locationName).toBe('ירושלים');
+  });
+
+  test('planned result carries the selected center and the analyzed radius', async () => {
+    const { deps } = makeDeps({
+      checkType: 'planned',
+      center: COORD,
+      radius: 500,
+    });
+    const outcome = await runFlightAnalysis(deps);
+
+    expect(outcome.status).toBe('ready');
+    if (outcome.status !== 'ready') return;
+    expect(outcome.result.center).toEqual(COORD);
+    expect(outcome.result.radius).toBe(500);
+  });
+
   test('stages start pending and end terminal; awaited steps pass through active', async () => {
     const { deps, snapshots } = makeDeps();
     await runFlightAnalysis(deps);

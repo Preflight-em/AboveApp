@@ -7,6 +7,7 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { router } from 'expo-router';
@@ -25,15 +26,20 @@ import { useFlightStore } from '@/stores/flightStore';
 import { useOnboardingStore } from '@/stores/onboardingStore';
 import { useUserStore } from '@/stores/userStore';
 import type {
-  FlightParameterKey,
-  FlightParameterSnapshot,
   FlightParameterStatus,
   FlightRecord,
   RuntimeRiskLevel,
 } from '@/types/flight';
 import { confirmedAgainstRecommendationForLevel } from '@/utils/flightRecords';
-import { effectiveParameterStatus } from '@/utils/flightParameterStatus';
 import { toPersistedFlightStatus } from '@/utils/flightStatus';
+import {
+  buildCompactConditionItems,
+  buildSummaryLocationDisplay,
+  selectMainReason,
+  verdictCopyForLevel,
+  type SummaryConditionItem,
+  type SummaryConditionKey,
+} from '@/utils/summaryDisplay';
 
 const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
 
@@ -46,7 +52,7 @@ const RESPONSIBILITIES = [
   'בדיקה שהתנאים לא השתנו מאז ביצוע הבדיקה',
 ] as const;
 
-const PARAMETER_ICONS: Record<FlightParameterKey, React.ComponentProps<typeof Feather>['name']> = {
+const CONDITION_ICONS: Record<SummaryConditionKey, React.ComponentProps<typeof Feather>['name']> = {
   wind: 'wind',
   gusts: 'wind',
   rain: 'cloud-rain',
@@ -54,6 +60,8 @@ const PARAMETER_ICONS: Record<FlightParameterKey, React.ComponentProps<typeof Fe
   visibility: 'eye',
   temperature: 'thermometer',
   regional: 'shield',
+  humidity: 'droplet',
+  windDirection: 'compass',
 };
 
 const STATUS_META: Record<FlightParameterStatus, {
@@ -91,14 +99,7 @@ const STATUS_META: Record<FlightParameterStatus, {
 type SaveStatus = 'saving' | 'failed' | 'persisted';
 type ConfirmationStatus = 'idle' | 'confirming' | 'failed' | 'confirmed';
 
-function isSameDay(a: Date, b: Date): boolean {
-  return a.getFullYear() === b.getFullYear()
-    && a.getMonth() === b.getMonth()
-    && a.getDate() === b.getDate();
-}
-
-function verdictForLevel(level: RuntimeRiskLevel): {
-  label: string;
+function verdictStyleForLevel(level: RuntimeRiskLevel): {
   icon: React.ComponentProps<typeof Feather>['name'];
   color: string;
   backgroundColor: string;
@@ -106,21 +107,18 @@ function verdictForLevel(level: RuntimeRiskLevel): {
   switch (level) {
     case 'green':
       return {
-        label: 'התנאים מתאימים לטיסה',
         icon: 'check-circle',
         color: colors.safe,
         backgroundColor: colors.safeLight,
       };
     case 'yellow':
       return {
-        label: 'ניתן לטוס בזהירות',
         icon: 'alert-triangle',
         color: colors.caution,
         backgroundColor: colors.cautionLight,
       };
     case 'red':
       return {
-        label: 'אין לטוס בתנאים הנוכחיים',
         icon: 'x-circle',
         color: colors.unsafe,
         backgroundColor: colors.unsafeLight,
@@ -128,39 +126,37 @@ function verdictForLevel(level: RuntimeRiskLevel): {
   }
 }
 
-function parameterValue(parameter: FlightParameterSnapshot): string {
-  if (effectiveParameterStatus(parameter) === 'unavailable' || parameter.value === null) return '—';
-  return parameter.unit ? `${parameter.value} ${parameter.unit}` : parameter.value;
-}
-
-function ParameterRow({ parameter }: { parameter: FlightParameterSnapshot }) {
-  const status = effectiveParameterStatus(parameter);
+function ConditionTile({ item, fullWidth }: { item: SummaryConditionItem; fullWidth: boolean }) {
+  const status = item.status;
   const statusMeta = STATUS_META[status];
-  const explanation = parameter.message;
+  // Surface the explanation only when it adds safety signal — an "ok" row needs
+  // no extra paragraph, which keeps the list compact without hiding warnings.
+  const explanation = status !== 'ok' ? item.message : '';
 
   return (
     <View
-      style={styles.parameterRow}
+      style={[styles.conditionTile, fullWidth && styles.conditionTileFull]}
       accessible
-      accessibilityLabel={`${parameter.label}, ${parameterValue(parameter)}, ${statusMeta.label}`}
+      accessibilityLabel={`${item.label}, ${item.value}, ${statusMeta.label}`}
     >
-      <View style={[styles.parameterIcon, { backgroundColor: statusMeta.backgroundColor }]}>
-        <Feather name={PARAMETER_ICONS[parameter.key]} size={19} color={statusMeta.color} />
+      <View style={styles.conditionTopRow}>
+        <View style={[styles.conditionIcon, { backgroundColor: statusMeta.backgroundColor }]}>
+          <Feather name={CONDITION_ICONS[item.key]} size={16} color={statusMeta.color} />
+        </View>
+        <View
+          style={[styles.statusPill, { backgroundColor: statusMeta.backgroundColor }]}
+          accessibilityLabel={statusMeta.label}
+        >
+          <Feather name={statusMeta.icon} size={11} color={statusMeta.color} />
+          {status !== 'ok' ? (
+            <Text style={[styles.statusText, { color: statusMeta.color }]}>{statusMeta.label}</Text>
+          ) : null}
+        </View>
       </View>
 
-      <View style={styles.parameterContent}>
-        <View style={styles.parameterHeadingRow}>
-          <Text style={styles.parameterLabel}>{parameter.label}</Text>
-          <Text style={styles.parameterValue}>{parameterValue(parameter)}</Text>
-        </View>
-        <View style={styles.parameterStatusRow}>
-          <View style={[styles.statusPill, { backgroundColor: statusMeta.backgroundColor }]}>
-            <Feather name={statusMeta.icon} size={13} color={statusMeta.color} />
-            <Text style={[styles.statusText, { color: statusMeta.color }]}>{statusMeta.label}</Text>
-          </View>
-        </View>
-        {explanation ? <Text style={styles.parameterExplanation}>{explanation}</Text> : null}
-      </View>
+      <Text style={styles.conditionLabel} numberOfLines={1}>{item.label}</Text>
+      <Text style={styles.conditionValue} numberOfLines={1}>{item.value}</Text>
+      {explanation ? <Text style={styles.conditionExplanation} numberOfLines={3}>{explanation}</Text> : null}
     </View>
   );
 }
@@ -170,6 +166,10 @@ export default function SummaryScreen() {
   const selectedDate = useFlightStore((state) => state.selectedDate);
   const selectedHour = useFlightStore((state) => state.selectedHour);
   const checkType = useFlightStore((state) => state.checkType);
+  // Small-width devices (iPhone SE-class, ~320pt) can't fit two condition tiles
+  // without the status pill text wrapping — fall back to a single column there.
+  const { width } = useWindowDimensions();
+  const singleColumnConditions = width < 360;
   const clearArea = useFlightStore((state) => state.clearArea);
   const clearAnalysis = useFlightStore((state) => state.clearAnalysis);
   const user = useUserStore((state) => state.user);
@@ -286,16 +286,27 @@ export default function SummaryScreen() {
   }
 
   const { risk, flightParams } = data;
-  const verdict = verdictForLevel(risk.level);
+  const mainReason = selectMainReason(data);
+  const verdictCopy = verdictCopyForLevel(risk.level, mainReason);
+  const verdict = verdictStyleForLevel(risk.level);
   const isRed = risk.level === 'red';
-  const isForecast = !isSameDay(selectedDate, new Date());
+
+  const locationDisplay = buildSummaryLocationDisplay({
+    data,
+    selectedDate,
+    selectedHour,
+    checkType,
+  });
+  const conditionItems = buildCompactConditionItems(data);
   const showPartialBanner = risk.dataCompleteness === 'partial' && risk.kind !== 'override';
   const altitude = flightParams.recommendedAltitude ?? 0;
   const estMinutes = Math.ceil((flightParams.estimatedFlightTime ?? 1) / 60);
   const isConfirming = confirmationStatus === 'confirming';
   const isConfirmed = confirmationStatus === 'confirmed' || savedRecord?.flightConfirmed === true;
   const confirmationDisabled = saveStatus !== 'persisted' || !savedRecord?.id || isConfirming;
-  const confirmationLabel = isRed ? 'ביצעתי טיסה למרות ההמלצה' : 'יצאתי לטיסה';
+  const confirmationLabel = risk.level === 'green'
+    ? 'אישור טיסה'
+    : isRed ? 'ביצעתי טיסה למרות ההמלצה' : 'יצאתי לטיסה';
   // Post-confirmation copy — red is recorded honestly as "against recommendation".
   const successTitle = isRed ? 'הטיסה תועדה' : 'הטיסה תועדה בהצלחה';
   const successDescription = isRed
@@ -388,44 +399,42 @@ export default function SummaryScreen() {
       </View>
 
       <View
+        style={styles.locationCard}
+        accessible
+        accessibilityLabel={`${locationDisplay.eyebrow} ${locationDisplay.label}. ${locationDisplay.metadata}`}
+      >
+        <Text style={styles.locationEyebrow}>{locationDisplay.eyebrow}</Text>
+        <View style={styles.locationMainRow}>
+          <View style={styles.locationIconWrap}>
+            <Feather name="map-pin" size={18} color={colors.navy} />
+          </View>
+          <Text style={styles.locationTitle} numberOfLines={2}>{locationDisplay.label}</Text>
+        </View>
+        <Text style={styles.locationMeta} numberOfLines={2}>{locationDisplay.metadata}</Text>
+      </View>
+
+      <View
         style={[
           styles.decisionHero,
           { backgroundColor: verdict.backgroundColor, borderColor: verdict.color },
         ]}
         accessible
-        accessibilityLabel={`תוצאה כללית: ${verdict.label}`}
+        accessibilityLabel={`תוצאה כללית: ${verdictCopy.headline}. ${verdictCopy.support}`}
       >
-        <Feather name={verdict.icon} size={48} color={verdict.color} />
-        <Text style={[styles.verdictHeadline, { color: verdict.color }]}>{verdict.label}</Text>
+        <View style={styles.verdictTopRow}>
+          <View style={[styles.verdictIconWrap, { backgroundColor: colors.surface }]}>
+            <Feather name={verdict.icon} size={28} color={verdict.color} />
+          </View>
+          <View style={styles.verdictTextGroup}>
+            <Text style={[styles.verdictHeadline, { color: verdict.color }]}>{verdictCopy.headline}</Text>
+            <Text style={styles.verdictSupport}>{verdictCopy.support}</Text>
+          </View>
+        </View>
         {risk.level === 'green' ? (
           <Text style={styles.altitudeLine}>{`גובה מומלץ עד ${altitude} מ׳`}</Text>
         ) : null}
         {isRed ? <Text style={styles.altitudeLine}>אין גובה מאושר לטיסה</Text> : null}
-        <View style={styles.reasonsList}>
-          {risk.reasons.map((reason, index) => (
-            <View key={`${reason}-${index}`} style={styles.reasonRow}>
-              <Feather name="info" size={14} color={colors.graphiteMid} />
-              <Text style={styles.reasonItem}>{reason}</Text>
-            </View>
-          ))}
-        </View>
       </View>
-
-      {isForecast ? (
-        <View style={styles.forecastBanner}>
-          <Feather name="calendar" size={15} color={colors.navy} />
-          <Text style={styles.forecastText}>
-            {'תחזית ל-'}
-            {selectedDate.toLocaleDateString('he-IL', {
-              weekday: 'short',
-              day: 'numeric',
-              month: 'short',
-            })}
-            {' בשעה '}
-            {String(selectedHour).padStart(2, '0')}:00
-          </Text>
-        </View>
-      ) : null}
 
       {data.airspaceCategory ? (
         <View style={styles.zoneBadgeWrapper}>
@@ -434,23 +443,15 @@ export default function SummaryScreen() {
       ) : null}
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>תוצאות הבדיקה</Text>
-        <View style={styles.parametersCard}>
-          {data.parameters.map((parameter, index) => (
-            <React.Fragment key={parameter.key}>
-              <ParameterRow parameter={parameter} />
-              {index < data.parameters.length - 1 ? <View style={styles.parameterDivider} /> : null}
-            </React.Fragment>
+        <Text style={styles.sectionTitle}>הנתונים שנבדקו</Text>
+        <View style={styles.conditionsGrid}>
+          {conditionItems.map((item) => (
+            <ConditionTile key={item.key} item={item} fullWidth={singleColumnConditions} />
           ))}
         </View>
       </View>
 
       <View style={styles.flightDetailsRow}>
-        <View style={styles.flightDetail}>
-          <Text style={styles.flightDetailValue}>{`${data.radius} מ׳`}</Text>
-          <Text style={styles.flightDetailLabel}>רדיוס</Text>
-        </View>
-        <View style={styles.flightDetailDivider} />
         <View style={styles.flightDetail}>
           <Text style={styles.flightDetailValue}>{`${estMinutes} דק׳`}</Text>
           <Text style={styles.flightDetailLabel}>זמן משוער</Text>
@@ -624,127 +625,168 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   headerSpacer: { width: 36 },
+  locationCard: {
+    marginHorizontal: 16,
+    marginBottom: 10,
+    padding: 14,
+    backgroundColor: colors.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  locationEyebrow: {
+    fontFamily: 'DMSans_500Medium',
+    fontSize: 12,
+    color: colors.graphiteLight,
+    textAlign: 'right',
+    marginBottom: 7,
+  },
+  locationMainRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 9,
+  },
+  locationIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.skyBlueLight,
+    flexShrink: 0,
+  },
+  locationTitle: {
+    flex: 1,
+    fontFamily: 'DMSans_700Bold',
+    fontSize: 20,
+    lineHeight: 25,
+    color: colors.graphite,
+    textAlign: 'right',
+  },
+  locationMeta: {
+    fontFamily: 'DMSans_400Regular',
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.graphiteMid,
+    textAlign: 'right',
+    marginTop: 8,
+  },
   decisionHero: {
     marginHorizontal: 16,
     marginBottom: 12,
-    borderRadius: 20,
-    paddingHorizontal: 20,
-    paddingVertical: 26,
+    borderRadius: 16,
+    padding: 14,
     borderWidth: 1.5,
+  },
+  verdictTopRow: {
+    flexDirection: 'row-reverse',
+    alignItems: 'flex-start',
+    gap: 11,
+  },
+  verdictIconWrap: {
+    width: 42,
+    height: 42,
+    borderRadius: 13,
     alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  verdictTextGroup: {
+    flex: 1,
+    minWidth: 0,
   },
   verdictHeadline: {
     fontFamily: 'DMSans_700Bold',
-    fontSize: 30,
-    lineHeight: 38,
-    marginTop: 10,
-    marginBottom: 12,
-    textAlign: 'center',
+    fontSize: 24,
+    lineHeight: 29,
+    textAlign: 'right',
   },
-  altitudeLine: {
-    fontFamily: 'DMSans_700Bold',
-    fontSize: 17,
-    color: colors.graphite,
-    textAlign: 'center',
-    marginBottom: 12,
-  },
-  reasonsList: { alignSelf: 'stretch', gap: 7 },
-  reasonRow: { flexDirection: 'row-reverse', alignItems: 'flex-start', gap: 7 },
-  reasonItem: {
-    flex: 1,
+  verdictSupport: {
     fontFamily: 'DMSans_400Regular',
     fontSize: 14,
     lineHeight: 20,
     color: colors.graphiteMid,
     textAlign: 'right',
+    marginTop: 4,
   },
-  forecastBanner: {
-    flexDirection: 'row-reverse',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: colors.skyBlueLight,
-    borderRadius: 12,
-    padding: 12,
-    marginHorizontal: 16,
-    marginBottom: 12,
-  },
-  forecastText: {
-    flex: 1,
-    fontFamily: 'DMSans_500Medium',
-    fontSize: 13,
-    color: colors.navy,
-    textAlign: 'right',
-  },
-  zoneBadgeWrapper: { marginHorizontal: 16, marginBottom: 16 },
-  section: { marginHorizontal: 16, marginBottom: 18 },
-  sectionTitle: {
+  altitudeLine: {
     fontFamily: 'DMSans_700Bold',
-    fontSize: 20,
+    fontSize: 14,
     color: colors.graphite,
     textAlign: 'right',
-    marginBottom: 10,
+    marginTop: 10,
   },
-  parametersCard: {
+  zoneBadgeWrapper: { marginHorizontal: 16, marginBottom: 12 },
+  section: { marginHorizontal: 16, marginBottom: 14 },
+  sectionTitle: {
+    fontFamily: 'DMSans_700Bold',
+    fontSize: 17,
+    color: colors.graphite,
+    textAlign: 'right',
+    marginBottom: 8,
+  },
+  conditionsGrid: {
+    flexDirection: 'row-reverse',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  conditionTile: {
+    width: '48.5%',
+    minHeight: 104,
+    padding: 11,
     backgroundColor: colors.surface,
-    borderRadius: 16,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: colors.border,
-    overflow: 'hidden',
   },
-  parameterRow: {
+  conditionTileFull: {
+    width: '100%',
+    minHeight: 0,
+  },
+  conditionTopRow: {
     flexDirection: 'row-reverse',
-    alignItems: 'flex-start',
-    gap: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 8,
   },
-  parameterIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 11,
+  conditionIcon: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  parameterContent: { flex: 1, minWidth: 0 },
-  parameterHeadingRow: {
-    flexDirection: 'row-reverse',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  parameterLabel: {
-    flex: 1,
+  conditionLabel: {
     fontFamily: 'DMSans_700Bold',
-    fontSize: 15,
+    fontSize: 14,
     color: colors.graphite,
     textAlign: 'right',
   },
-  parameterValue: {
-    flexShrink: 1,
+  conditionValue: {
     fontFamily: 'DMSans_500Medium',
-    fontSize: 14,
+    fontSize: 13,
     color: colors.graphite,
-    textAlign: 'left',
+    textAlign: 'right',
+    marginTop: 3,
   },
-  parameterStatusRow: { alignItems: 'flex-end', marginTop: 7 },
   statusPill: {
     flexDirection: 'row-reverse',
     alignItems: 'center',
-    gap: 5,
-    borderRadius: 9,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
+    gap: 4,
+    borderRadius: 8,
+    paddingHorizontal: 7,
+    paddingVertical: 4,
   },
-  statusText: { fontFamily: 'DMSans_500Medium', fontSize: 12 },
-  parameterExplanation: {
+  statusText: { fontFamily: 'DMSans_500Medium', fontSize: 11 },
+  conditionExplanation: {
     fontFamily: 'DMSans_400Regular',
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: 11,
+    lineHeight: 15,
     color: colors.graphiteMid,
     textAlign: 'right',
-    marginTop: 7,
+    marginTop: 4,
   },
-  parameterDivider: { height: 1, backgroundColor: colors.border, marginHorizontal: 14 },
   flightDetailsRow: {
     flexDirection: 'row-reverse',
     alignItems: 'stretch',

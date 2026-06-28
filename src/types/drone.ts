@@ -11,5 +11,6 @@ export interface Drone {
   manufacturer: string;    // e.g. "DJI"
   model: string;           // e.g. "Mini 4 Pro"
   weightGrams: number;     // > 0
+  registrationNumber?: string | null; // optional; required by law for >250g craft
   createdAt: string;       // ISO timestamp
 }

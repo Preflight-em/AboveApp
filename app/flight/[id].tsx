@@ -30,6 +30,7 @@ import { RenameModal } from '@/components/ui/RenameModal';
 import { LoadingScreen } from '@/components/ui/LoadingScreen';
 import { ErrorScreen } from '@/components/ui/ErrorScreen';
 import { normalizePersistedFlightStatus } from '@/utils/flightStatus';
+import { formatRadius } from '@/utils/flightLocationDisplay';
 
 const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
 
@@ -184,6 +185,9 @@ export default function FlightDetailScreen() {
   const hasCoords = mapLat !== null && mapLon !== null && isFinite(mapLat) && isFinite(mapLon);
   const rawAlt      = flight.permittedAltitude ?? flight.area?.maxAltitude ?? null;
   const altLabel    = rawAlt !== null ? `עד ${Math.round(rawAlt)} מ׳` : null;
+  // Radius persisted on the record (new column). Older rows without it show none.
+  const rawRadius   = typeof flight.radius_m === 'number' ? flight.radius_m : null;
+  const radiusLabel = rawRadius !== null ? formatRadius(rawRadius) : null;
   const weatherSnap  = flight.log?.weatherSnapshot;
   const condLabel    = weatherSnap?.condition
     ? weatherSnap.condition.charAt(0).toUpperCase() + weatherSnap.condition.slice(1)
@@ -349,8 +353,14 @@ export default function FlightDetailScreen() {
 
           <View style={styles.divider} />
 
-          {/* Stats row — altitude + date (flight context, not weather) */}
+          {/* Stats row — radius + altitude + date (flight context, not weather) */}
           <View style={styles.statsRow}>
+            {radiusLabel && (
+              <View style={styles.statItem}>
+                <Feather name="target" size={16} color={colors.graphiteMid} />
+                <Text style={styles.statText}>{radiusLabel}</Text>
+              </View>
+            )}
             {altLabel && (
               <View style={styles.statItem}>
                 <Feather name="arrow-up" size={16} color={colors.graphiteMid} />

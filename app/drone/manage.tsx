@@ -1,9 +1,10 @@
 /**
  * Drone management / selection screen ("הרחפנים שלי").
  *
- * Opened from the home card's "החלפת רחפן". Lists every saved drone, marks the
- * primary one, and lets the user:
+ * Opened from the profile drone-management section (and from the home no-primary
+ * CTA). Lists every saved drone, marks the primary one, and lets the user:
  *   - set another drone as primary (exactly one primary at all times)
+ *   - edit a drone (reuses the add-drone form in edit mode)
  *   - delete a drone (with confirmation; primary deletion re-assigns a new primary)
  *   - add a new drone (reuses the add-drone form)
  *
@@ -87,16 +88,31 @@ export default function ManageDronesScreen() {
                       )}
                       <Text style={styles.droneItemSpecs}>
                         {`משקל ${drone.weightGrams} ג׳`}
+                        {drone.registrationNumber ? ` · רישום ${drone.registrationNumber}` : ''}
                       </Text>
                     </View>
-                    <TouchableOpacity
-                      onPress={() => confirmDelete(drone)}
-                      style={styles.deleteBtn}
-                      activeOpacity={0.7}
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                    >
-                      <Feather name="trash-2" size={18} color={colors.unsafe} />
-                    </TouchableOpacity>
+                    <View style={styles.droneItemTopActions}>
+                      <TouchableOpacity
+                        onPress={() => router.push(`/drone/new?id=${drone.id}`)}
+                        style={styles.editBtn}
+                        activeOpacity={0.7}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`עריכת ${drone.name}`}
+                      >
+                        <Feather name="edit-2" size={16} color={colors.navy} />
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => confirmDelete(drone)}
+                        style={styles.deleteBtn}
+                        activeOpacity={0.7}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`מחיקת ${drone.name}`}
+                      >
+                        <Feather name="trash-2" size={18} color={colors.unsafe} />
+                      </TouchableOpacity>
+                    </View>
                   </View>
 
                   <View style={styles.droneItemFooter}>
@@ -155,6 +171,8 @@ const styles = StyleSheet.create({
   droneItemName:    { ...type.headline, color: colors.navy, textAlign: 'right' },
   droneItemSub:     { ...type.subhead, color: colors.graphiteMid, textAlign: 'right', marginTop: 2 },
   droneItemSpecs:   { ...type.footnote, color: colors.graphiteLight, textAlign: 'right', marginTop: 4 },
+  droneItemTopActions: { flexDirection: 'row-reverse', alignItems: 'center', gap: 8 },
+  editBtn:          { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.skyBlueLight, alignItems: 'center', justifyContent: 'center' },
   deleteBtn:        { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.unsafeLight, alignItems: 'center', justifyContent: 'center' },
 
   droneItemFooter:  { flexDirection: 'row-reverse', alignItems: 'center', marginTop: 14 },
