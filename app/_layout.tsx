@@ -1,16 +1,13 @@
 /**
- * Root layout — font loading + Stack navigator + user bootstrap.
+ * Root layout — font loading + Stack navigator + first-run routing.
  *
  * No Context providers needed: state lives in Zustand stores.
  *
- * TODO: Replace the bootstrap below with a Supabase auth listener:
- *   supabase.auth.onAuthStateChange((_event, session) => {
- *     if (session?.user) setUser({ id: session.user.id, ... });
- *   })
- *   When that is done, remove the bootstrap effect entirely.
+ * TODO: When Supabase Auth is wired, map the session user into userStore before
+ * the first-run route guard runs.
  */
-import React, { useEffect } from 'react';
-import { Stack } from 'expo-router';
+import React, { useEffect, useState } from 'react';
+import { router, Stack, usePathname } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useFonts,
   DMSans_400Regular,
@@ -18,17 +15,93 @@ import { useFonts,
   DMSans_700Bold,
 } from '@expo-google-fonts/dm-sans';
 import { SpaceMono_400Regular, SpaceMono_700Bold } from '@expo-google-fonts/space-mono';
-import api from '@/services/api';
 import { useUserStore } from '@/stores/userStore';
-import { getStableDeviceId } from '@/utils/deviceId';
+import { useDroneStore } from '@/stores/droneStore';
+import { useOnboardingStore } from '@/stores/onboardingStore';
+import {
+  getStartupDestination,
+  hasCompatibleRegistrationProfile,
+} from '@/utils/startupRouting';
+import { SplashView } from '@/components/ui/SplashView';
 
-// Keep the splash screen visible until fonts + user bootstrap are ready.
+// Keep the splash screen visible until fonts + persisted first-run state are ready.
 SplashScreen.preventAutoHideAsync();
 
-export default function RootLayout() {
-  const setUser    = useUserStore((s) => s.setUser);
-  const setLoading = useUserStore((s) => s.setLoading);
+function usePersistedStoresHydrated(): boolean {
+  const [hydrated, setHydrated] = useState(() =>
+    useUserStore.persist.hasHydrated() &&
+    useDroneStore.persist.hasHydrated() &&
+    useOnboardingStore.persist.hasHydrated(),
+  );
 
+  useEffect(() => {
+    const check = () => {
+      setHydrated(
+        useUserStore.persist.hasHydrated() &&
+        useDroneStore.persist.hasHydrated() &&
+        useOnboardingStore.persist.hasHydrated(),
+      );
+    };
+
+    check();
+    const unsubUser = useUserStore.persist.onFinishHydration(check);
+    const unsubDrones = useDroneStore.persist.onFinishHydration(check);
+    const unsubOnboarding = useOnboardingStore.persist.onFinishHydration(check);
+    return () => {
+      unsubUser();
+      unsubDrones();
+      unsubOnboarding();
+    };
+  }, []);
+
+  return hydrated;
+}
+
+function StartupRouteGuard({ ready }: { ready: boolean }) {
+  const pathname = usePathname();
+  const user = useUserStore((s) => s.user);
+  const dronesCount = useDroneStore((s) => s.drones.length);
+  const hasCompletedRegistration = useOnboardingStore((s) => s.hasCompletedRegistration);
+  const markRegistrationCompleted = useOnboardingStore((s) => s.markRegistrationCompleted);
+
+  useEffect(() => {
+    if (!ready) return;
+    if (!hasCompletedRegistration && hasCompatibleRegistrationProfile(user)) {
+      markRegistrationCompleted();
+    }
+  }, [hasCompletedRegistration, markRegistrationCompleted, ready, user]);
+
+  useEffect(() => {
+    if (!ready) return;
+
+    const destination = getStartupDestination({
+      hasCompletedRegistration,
+      user,
+      droneCount: dronesCount,
+    });
+
+    if (destination === 'registration' && pathname !== '/onboarding/setup') {
+      router.replace('/onboarding/setup');
+      return;
+    }
+
+    if (destination === 'drone-setup' && pathname !== '/drone/new') {
+      router.replace('/drone/new?source=setup');
+      return;
+    }
+
+    if (
+      destination === 'home' &&
+      (pathname === '/onboarding/setup' || pathname === '/drone/new')
+    ) {
+      router.replace('/(tabs)');
+    }
+  }, [dronesCount, hasCompletedRegistration, pathname, ready, user]);
+
+  return null;
+}
+
+export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
     DMSans_400Regular,
     DMSans_500Medium,
@@ -36,60 +109,34 @@ export default function RootLayout() {
     SpaceMono_400Regular,
     SpaceMono_700Bold,
   });
+  const storesHydrated = usePersistedStoresHydrated();
+  const ready = (fontsLoaded || Boolean(fontError)) && storesHydrated;
 
-  // Hide splash once fonts are ready (success or error — don't block forever).
+  // Hide splash once fonts + persisted first-run state are ready.
   useEffect(() => {
-    if (fontsLoaded || fontError) {
+    if (ready) {
       SplashScreen.hideAsync();
     }
-  }, [fontsLoaded, fontError]);
+  }, [ready]);
 
-  useEffect(() => {
-    // Bootstrap — register (or retrieve) the user via a stable device ID.
-    // The device ID is persisted in AsyncStorage on first launch and reused
-    // on every subsequent cold start, so the same user record is returned
-    // each time. The backend is expected to implement an idempotent upsert.
-    // If the API is not yet configured, api.post returns { data: null } safely
-    // and the user remains null — screens that require auth will skip their
-    // data fetches gracefully.
-    getStableDeviceId().then((deviceId) =>
-      api.post<{ id: string; firstName?: string; lastName?: string; name: string; email: string; licenseType: string; droneModel: string }>(
-        '/users/register',
-        { deviceId },
-      ),
-    ).then((res) => {
-      if (res.data) {
-        setUser({
-          id:          res.data.id,
-          firstName:   res.data.firstName   ?? '',
-          lastName:    res.data.lastName    ?? '',
-          name:        res.data.name        ?? 'Above User',
-          email:       res.data.email       ?? '',
-          licenseType: res.data.licenseType ?? '',
-          droneModel:  res.data.droneModel  ?? '',
-        });
-      }
-    }).catch((err) => {
-      console.warn('[Bootstrap] User registration failed:', err);
-    }).finally(() => {
-      setLoading(false);
-    });
-  }, []); // run once on app launch
-
-  // Don't render the navigator until fonts are ready.
-  // fontError is allowed through so the app doesn't hang if a font fails to load.
-  if (!fontsLoaded && !fontError) return null;
+  // While fonts + persisted stores hydrate, show a splash that matches the
+  // native cold-launch splash so there is no visual gap before routing is ready.
+  if (!ready) return <SplashView />;
 
   return (
-    <Stack screenOptions={{ headerShown: false }}>
-      <Stack.Screen name="(tabs)" />
-      <Stack.Screen name="login"          options={{ animation: 'fade' }} />
-      <Stack.Screen name="flight/analysis" options={{ animation: 'fade' }} />
-      <Stack.Screen name="flight/summary" options={{ animation: 'slide_from_right' }} />
-      <Stack.Screen name="flight/[id]"    options={{ animation: 'slide_from_right' }} />
-      <Stack.Screen name="notam/index"    options={{ animation: 'slide_from_bottom' }} />
-      <Stack.Screen name="drone/new"      options={{ animation: 'slide_from_bottom' }} />
-      <Stack.Screen name="drone/manage"   options={{ animation: 'slide_from_right' }} />
-    </Stack>
+    <>
+      <StartupRouteGuard ready={ready} />
+      <Stack screenOptions={{ headerShown: false }}>
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="onboarding/setup" options={{ animation: 'fade' }} />
+        <Stack.Screen name="login"          options={{ animation: 'fade' }} />
+        <Stack.Screen name="flight/analysis" options={{ animation: 'fade' }} />
+        <Stack.Screen name="flight/summary" options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="flight/[id]"    options={{ animation: 'slide_from_right' }} />
+        <Stack.Screen name="notam/index"    options={{ animation: 'slide_from_bottom' }} />
+        <Stack.Screen name="drone/new"      options={{ animation: 'slide_from_bottom' }} />
+        <Stack.Screen name="drone/manage"   options={{ animation: 'slide_from_right' }} />
+      </Stack>
+    </>
   );
 }

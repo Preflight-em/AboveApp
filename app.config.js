@@ -14,6 +14,14 @@ if (!googleMapsApiKey) {
 module.exports = withGoogleMapsIosPods({
   ...expo,
 
+  extra: {
+    ...expo.extra,
+    eas: {
+      ...expo.extra?.eas,
+      projectId: '0ce38f5e-1e48-496f-a8ee-92d5b69755d8',
+    },
+  },
+
   ios: {
     ...expo.ios,
     config: {

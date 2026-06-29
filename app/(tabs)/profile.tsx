@@ -34,6 +34,7 @@ import api from '@/services/api';
 import { useUserStore } from '@/stores/userStore';
 import { useDroneStore } from '@/stores/droneStore';
 import { getDroneImageAsset } from '@/services/droneSpecs';
+import { getLicenseLabel, LICENSE_OPTIONS } from '@/constants/licenseOptions';
 import {
   DRONE_ADD_ROUTE,
   DRONE_MANAGE_ROUTE,
@@ -41,12 +42,6 @@ import {
 } from '@/utils/homeDroneState';
 
 const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
-
-const LICENSE_OPTIONS = [
-  'מטיסן (פנאי)',
-  'מטיס מסחרי עד 25 ק״ג',
-  'מטיס מסחרי עד 2,000 ק״ג',
-] as const;
 
 type FormData = {
   firstName:   string;
@@ -107,7 +102,7 @@ export default function ProfileScreen() {
       return;
     }
     if (!formData.licenseType) {
-      Alert.alert('שגיאה', '‏יש לבחור סוג רישיון.');
+      Alert.alert('שגיאה', '‏יש לבחור רישיון הטסה.');
       return;
     }
 
@@ -220,20 +215,20 @@ export default function ProfileScreen() {
 
           {/* License type */}
           <View style={styles.field}>
-            <Text style={styles.fieldLabel}>סוג רישיון</Text>
+            <Text style={styles.fieldLabel}>רישיון הטסה</Text>
             {isEditing ? (
               <View style={styles.licenseOptions}>
                 {LICENSE_OPTIONS.map((opt) => {
-                  const active = formData.licenseType === opt;
+                  const active = formData.licenseType === opt.value;
                   return (
                     <TouchableOpacity
-                      key={opt}
+                      key={opt.value}
                       style={[styles.licenseOption, active && styles.licenseOptionActive]}
-                      onPress={() => setFormData({ ...formData, licenseType: opt })}
+                      onPress={() => setFormData({ ...formData, licenseType: opt.value })}
                       activeOpacity={0.7}
                     >
                       <Text style={[styles.licenseOptionText, active && styles.licenseOptionTextActive]}>
-                        {opt}
+                        {opt.label}
                       </Text>
                       <View style={[styles.radioOuter, active && styles.radioOuterActive]}>
                         {active && <View style={styles.radioInner} />}
@@ -243,7 +238,7 @@ export default function ProfileScreen() {
                 })}
               </View>
             ) : (
-              <Text style={styles.fieldValue}>{user.licenseType || '—'}</Text>
+              <Text style={styles.fieldValue}>{getLicenseLabel(user.licenseType) || '—'}</Text>
             )}
           </View>
         </View>

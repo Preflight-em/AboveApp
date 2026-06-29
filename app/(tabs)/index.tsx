@@ -28,11 +28,12 @@ import { isRedConfirmedAgainstRecommendation } from '@/utils/flightRecords';
 import type { FlightRecord } from '@/types/flight';
 import { useFlightStore } from '@/stores/flightStore';
 import { useUserStore } from '@/stores/userStore';
-import { useOnboardingStore } from '@/stores/onboardingStore';
 import { useDroneStore } from '@/stores/droneStore';
 import { selectHomeDroneState, homeDroneCta } from '@/utils/homeDroneState';
-import { OnboardingOverlay } from '@/components/ui/OnboardingOverlay';
+import { useOnboardingStore } from '@/stores/onboardingStore';
+import { HomeGuidedTourOverlay } from '@/components/ui/HomeGuidedTourOverlay';
 import { normalizePersistedFlightStatus } from '@/utils/flightStatus';
+import { getLicenseLabel } from '@/constants/licenseOptions';
 
 const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
 
@@ -64,12 +65,6 @@ function formatDateShort(dateStr: string): string {
   if (diffDays === -1) return `אתמול ${time}`;
   return d.toLocaleDateString('he-IL', { day: 'numeric', month: 'short' });
 }
-
-const LICENSE_LABELS: Record<string, string> = {
-  recreational: 'טייס פנאי',
-  commercial: 'טייס מסחרי',
-  advanced: 'טייס מתקדם',
-};
 
 function firstNameOf(fullName?: string | null): string {
   return fullName?.split(' ')[0] ?? '';
@@ -111,8 +106,8 @@ function shortLicenseLabel(label?: string | null): string {
 
 export default function HomeScreen() {
   const user = useUserStore((s) => s.user);
-  const hasSeenOnboarding = useOnboardingStore((s) => s.hasSeenOnboarding);
-  const markOnboardingSeen = useOnboardingStore((s) => s.markOnboardingSeen);
+  const hasCompletedHomeGuidedTour = useOnboardingStore((s) => s.hasCompletedHomeGuidedTour);
+  const markHomeGuidedTourComplete = useOnboardingStore((s) => s.markHomeGuidedTourComplete);
 
   // Derive everything about the drone card from the ONE source of truth
   // (the droneStore fleet). No home-only drone state.
@@ -210,19 +205,16 @@ export default function HomeScreen() {
     }
   };
 
-  const licenseLabel = user?.licenseType
-    ? (LICENSE_LABELS[user.licenseType] ?? user.licenseType)
-    : null;
+  const licenseLabel = getLicenseLabel(user?.licenseType);
 
   // Label shown in the compact "רחפן" stat — brand prefix trimmed so it fits nicely.
   const primaryDroneLabel = activeDrone
     ? (shortDroneModel(`${activeDrone.manufacturer} ${activeDrone.model}`) || activeDrone.name)
     : null;
+  const showHomeGuidedTour = droneState.status === 'ready' && !hasCompletedHomeGuidedTour;
 
   return (
     <View style={styles.root}>
-      <OnboardingOverlay visible={!hasSeenOnboarding} onDone={markOnboardingSeen} />
-
       <ScrollView
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
@@ -497,6 +489,11 @@ export default function HomeScreen() {
         <Feather name="check-circle" size={16} color="#fff" />
         <Text style={styles.toastText}>הרחפן נוסף בהצלחה</Text>
       </Animated.View>
+
+      <HomeGuidedTourOverlay
+        visible={showHomeGuidedTour}
+        onDone={markHomeGuidedTourComplete}
+      />
     </View>
   );
 }

@@ -16,19 +16,6 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { User } from '@/types/user';
 
-// DEV: mock user — replaced by real API user once backend is wired.
-const DEV_USER: User = {
-  id:                      'dev-mock-user',
-  firstName:               'אורן',
-  lastName:                '',
-  name:                    'אורן',
-  email:                   'oren@above.app',
-  licenseType:             'recreational',
-  droneModel:              'DJI Neo 2',
-  droneWeightGrams:        167,
-  droneRegistrationNumber: null,
-};
-
 interface UserState {
   user: User | null;
   isLoading: boolean;
@@ -41,37 +28,37 @@ interface UserState {
 export const useUserStore = create<UserState>()(
   persist(
     (set) => ({
-      user:      DEV_USER,
+      user:      null,
       isLoading: false,
 
       setUser: (incoming) => set(() => {
         if (incoming === null) return { user: null };
 
         // Support old API shape (single `name`) and new shape (firstName + lastName).
+        const incomingName = incoming.name?.trim() ?? '';
         const firstName =
           incoming.firstName?.trim() ||
-          (incoming.name && incoming.name !== 'Above User'
-            ? incoming.name.split(' ')[0]
-            : DEV_USER.firstName);
+          (incomingName && incomingName !== 'Above User' ? incomingName.split(' ')[0] : '');
 
         const lastName =
-          incoming.lastName?.trim() ??
-          (incoming.name && incoming.name !== 'Above User' && incoming.name.includes(' ')
-            ? incoming.name.split(' ').slice(1).join(' ')
-            : DEV_USER.lastName);
+          incoming.lastName?.trim() ||
+          (incomingName && incomingName !== 'Above User' && incomingName.includes(' ')
+            ? incomingName.split(' ').slice(1).join(' ')
+            : '');
 
-        const name = [firstName, lastName].filter(Boolean).join(' ') || incoming.name || DEV_USER.name;
+        const name = [firstName, lastName].filter(Boolean).join(' ') || incomingName;
 
         return {
           user: {
             ...incoming,
+            username: incoming.username?.trim() || incoming.username,
             firstName,
             lastName,
             name,
-            licenseType:             incoming.licenseType             || DEV_USER.licenseType,
-            droneModel:              incoming.droneModel               || DEV_USER.droneModel,
-            droneWeightGrams:        incoming.droneWeightGrams         ?? DEV_USER.droneWeightGrams,
-            droneRegistrationNumber: incoming.droneRegistrationNumber  ?? DEV_USER.droneRegistrationNumber,
+            licenseType:             incoming.licenseType             || '',
+            droneModel:              incoming.droneModel              || '',
+            droneWeightGrams:        incoming.droneWeightGrams        ?? null,
+            droneRegistrationNumber: incoming.droneRegistrationNumber ?? null,
           },
         };
       }),

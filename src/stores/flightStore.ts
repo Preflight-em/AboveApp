@@ -9,7 +9,7 @@
  * setPolygon, and clearPolygon which are entirely removed.
  */
 import { create } from 'zustand';
-import type { Coordinate, FlightCheckResult } from '@/types/flight';
+import type { Coordinate, FlightCheckResult, LastCheckedLocation } from '@/types/flight';
 
 const DEFAULT_RADIUS = 50;
 
@@ -25,6 +25,7 @@ interface FlightState {
 
   // ── Analysis result ───────────────────────────────────────────────────────
   currentAnalysis: FlightCheckResult | null;
+  lastCheckedLocation: LastCheckedLocation | null;
 
   // ── Planning actions ──────────────────────────────────────────────────────
   setCenter: (center: Coordinate | null) => void;
@@ -38,6 +39,7 @@ interface FlightState {
   // ── Analysis actions ──────────────────────────────────────────────────────
   setCurrentAnalysis: (analysis: FlightCheckResult | null) => void;
   clearAnalysis: () => void;
+  setLastCheckedLocation: (location: LastCheckedLocation | null) => void;
 }
 
 export const useFlightStore = create<FlightState>((set) => ({
@@ -48,6 +50,7 @@ export const useFlightStore = create<FlightState>((set) => ({
   selectedHour: null,
   checkType: null,
   currentAnalysis: null,
+  lastCheckedLocation: null,
 
   setCenter: (center) => set({ center }),
   setRadius: (radius) => set({ radius }),
@@ -59,4 +62,5 @@ export const useFlightStore = create<FlightState>((set) => ({
 
   setCurrentAnalysis: (currentAnalysis) => set({ currentAnalysis }),
   clearAnalysis: () => set({ currentAnalysis: null }),
+  setLastCheckedLocation: (lastCheckedLocation) => set({ lastCheckedLocation }),
 }));

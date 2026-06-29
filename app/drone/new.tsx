@@ -24,6 +24,7 @@
  */
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Alert,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -41,7 +42,10 @@ import { Feather } from '@expo/vector-icons';
 import colors from '@/constants/colors';
 import { type } from '@/constants/typography';
 import { useDroneStore } from '@/stores/droneStore';
+import { useUserStore } from '@/stores/userStore';
 import { searchDroneSpecs, type DroneSpec } from '@/services/droneSpecs';
+import { getAddDroneSaveNotices, type AddDroneNotice } from '@/utils/addDroneNotices';
+import { requiresAircraftRegistration } from '@/utils/aircraftRegistration';
 
 const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
 
@@ -71,12 +75,33 @@ function splitMakeModel(s: string): { manufacturer: string; model: string } {
   return { manufacturer: t.slice(0, sp), model: t.slice(sp + 1).trim() };
 }
 
+function showNoticeSequence(notices: AddDroneNotice[], onComplete: () => void) {
+  const [notice, ...remaining] = notices;
+  if (!notice) {
+    onComplete();
+    return;
+  }
+
+  Alert.alert(
+    notice.title,
+    notice.message,
+    [
+      {
+        text: notice.acknowledgeLabel,
+        onPress: () => showNoticeSequence(remaining, onComplete),
+      },
+    ],
+    { cancelable: false },
+  );
+}
+
 export default function AddDroneScreen() {
   const addDrone = useDroneStore((s) => s.addDrone);
   const updateDrone = useDroneStore((s) => s.updateDrone);
+  const licenseType = useUserStore((s) => s.user?.licenseType);
 
   // Edit mode when an ?id= param points at an existing drone.
-  const { id } = useLocalSearchParams<{ id?: string }>();
+  const { id, source } = useLocalSearchParams<{ id?: string; source?: string }>();
   const editingDrone = useDroneStore((s) =>
     id ? (s.drones.find((d) => d.id === id) ?? null) : null,
   );
@@ -85,6 +110,7 @@ export default function AddDroneScreen() {
   const [form, setForm] = useState<FormData>(EMPTY_FORM);
   const [errors, setErrors] = useState<Errors>({});
   const [pickerOpen, setPickerOpen] = useState(false);
+  const noticeFlowActiveRef = useRef(false);
 
   // Pre-fill once when entering edit mode.
   useEffect(() => {
@@ -138,15 +164,39 @@ export default function AddDroneScreen() {
       registrationNumber: form.registrationNumber.trim() || null,
     };
 
-    if (isEditing) updateDrone(editingDrone!.id, fields);
-    else addDrone(fields);
+    const completeSave = () => {
+      if (isEditing) updateDrone(editingDrone!.id, fields);
+      else addDrone(fields);
 
-    router.back();
+      noticeFlowActiveRef.current = false;
+
+      if (source === 'setup') router.replace('/(tabs)');
+      else router.back();
+    };
+
+    if (!isEditing) {
+      if (noticeFlowActiveRef.current) return;
+
+      const notices = getAddDroneSaveNotices({
+        droneDraft: fields,
+        licenseType,
+      });
+
+      if (notices.length > 0) {
+        noticeFlowActiveRef.current = true;
+        showNoticeSequence(notices, completeSave);
+        return;
+      }
+    }
+
+    completeSave();
   };
 
   // Live weight (auto-filled or typed) → drive the >250g registration nudge.
   const liveWeight = parsePositive(form.weightGrams);
-  const registrationRequired = liveWeight != null && liveWeight >= 250;
+  const registrationRequired = requiresAircraftRegistration(
+    liveWeight === null ? null : { weightGrams: liveWeight },
+  );
 
   return (
     <KeyboardAvoidingView

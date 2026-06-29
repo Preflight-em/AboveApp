@@ -50,6 +50,7 @@ import { ensureLocation, type LocationFailureKind } from '@/utils/ensureLocation
 import { useFlightStore } from '@/stores/flightStore';
 import { useUserStore } from '@/stores/userStore';
 import { getLicenseAltitudeLimit } from '@/utils/license';
+import { buildLastCheckedLocation } from '@/utils/lastCheckedLocation';
 import type { Coordinate, FlightCheckResult } from '@/types/flight';
 import type { WeatherResponse } from '@/types/weather';
 
@@ -104,6 +105,7 @@ export default function AnalysisScreen() {
   const selectedHour = useFlightStore((s) => s.selectedHour ?? new Date().getHours());
   const checkType    = useFlightStore((s) => s.checkType);
   const setCurrentAnalysis = useFlightStore((s) => s.setCurrentAnalysis);
+  const setLastCheckedLocation = useFlightStore((s) => s.setLastCheckedLocation);
 
   const licenseType     = useUserStore((s) => s.user?.licenseType ?? '');
   const licenseAltLimit = getLicenseAltitudeLimit(licenseType);
@@ -192,6 +194,7 @@ export default function AnalysisScreen() {
       if (outcome.status === 'ready') {
         if (navigatedRef.current) return;
         setAnalysisResult(outcome.result);
+        setLastCheckedLocation(buildLastCheckedLocation({ analysis: outcome.result }));
         const delay = remainingChecklistDelayMs(
           Date.now() - runStartedAtRef.current,
           ANALYSIS_CHECKLIST_MIN_VISIBLE_MS,

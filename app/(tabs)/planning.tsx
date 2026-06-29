@@ -37,6 +37,7 @@ import {
   reduceAirspaceVisualState,
 } from '@/domain/airspaceVisualState';
 import { readValidLocationUpdate } from '@/utils/location';
+import { lastCheckedLocationSummary } from '@/utils/lastCheckedLocation';
 
 const DEFAULT_REGION = {
   latitude: 31.7683,
@@ -169,6 +170,7 @@ export default function PlanningScreen() {
   const setDate = useFlightStore((s) => s.setDate);
   const setHour = useFlightStore((s) => s.setHour);
   const setCheckType = useFlightStore((s) => s.setCheckType);
+  const lastCheckedLocation = useFlightStore((s) => s.lastCheckedLocation);
 
   // ── Local UI state ────────────────────────────────────────────────────────
   const mapRef = useRef<FlightAreaMapHandle>(null);
@@ -298,6 +300,15 @@ export default function PlanningScreen() {
     if (!pendingCenter) return;
     setCenter(pendingCenter);
     setPendingCenter(null);
+  };
+
+  const handleUseLastCheckedLocation = () => {
+    if (!lastCheckedLocation) return;
+    setCenter(lastCheckedLocation.center);
+    setRadius(lastCheckedLocation.radius);
+    setPendingCenter(null);
+    setMode('map');
+    setPhase(1);
   };
 
   const handleClear = () => {
@@ -478,6 +489,27 @@ export default function PlanningScreen() {
                       <Text style={styles.confirmBtnText}>אשר מיקום</Text>
                     </TouchableOpacity>
                   </Animated.View>
+                )}
+
+                {lastCheckedLocation && pendingCenter === null && (
+                  <TouchableOpacity
+                    style={styles.lastLocationOption}
+                    onPress={handleUseLastCheckedLocation}
+                    activeOpacity={0.85}
+                    accessibilityRole="button"
+                    accessibilityLabel="השתמש בנקודה האחרונה"
+                  >
+                    <View style={styles.lastLocationIcon}>
+                      <Feather name="rotate-ccw" size={17} color={colors.skyBlueDark} />
+                    </View>
+                    <View style={styles.lastLocationTextCol}>
+                      <Text style={styles.lastLocationTitle}>השתמש בנקודה האחרונה</Text>
+                      <Text style={styles.lastLocationCopy}>בדיקה חוזרת באותו מיקום עם שינוי פרמטרים</Text>
+                      <Text style={styles.lastLocationMeta} numberOfLines={1}>
+                        {lastCheckedLocationSummary(lastCheckedLocation)}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
                 )}
 
                 <View style={styles.hintDivider} />
@@ -764,6 +796,46 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
   confirmBtnText: { fontFamily: 'DMSans_700Bold', fontSize: 15, color: '#fff' },
+
+  // Explicit reuse of the last analyzed point
+  lastLocationOption: {
+    flexDirection: 'row-reverse',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.skyBlueLight,
+    borderWidth: 1,
+    borderColor: '#BAE6FD',
+    borderRadius: 14,
+    padding: 12,
+    marginTop: 12,
+  },
+  lastLocationIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  lastLocationTextCol: { flex: 1, minWidth: 0, gap: 2 },
+  lastLocationTitle: {
+    fontFamily: 'DMSans_700Bold',
+    fontSize: 14,
+    color: colors.navy,
+    textAlign: 'right',
+  },
+  lastLocationCopy: {
+    fontFamily: 'DMSans_400Regular',
+    fontSize: 12,
+    color: colors.navyMid,
+    textAlign: 'right',
+  },
+  lastLocationMeta: {
+    fontFamily: 'SpaceMono_400Regular',
+    fontSize: 11,
+    color: colors.graphiteMid,
+    textAlign: 'right',
+  },
 
   // Area selected (center confirmed)
   areaSelectedRow: {

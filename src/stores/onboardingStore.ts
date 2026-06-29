@@ -1,8 +1,7 @@
 /**
  * Onboarding state — persisted via AsyncStorage.
  *
- * hasSeenOnboarding is stored across cold starts so the overlay only ever
- * shows on the very first install (not on every restart).
+ * hasSeenOnboarding is legacy state for the removed first-launch modal.
  * hasCompletedFirstCheck is also persisted so first-use nudges disappear
  * permanently after the first check.
  */
@@ -13,8 +12,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 interface OnboardingState {
   hasSeenOnboarding: boolean;
   hasCompletedFirstCheck: boolean;
-  markOnboardingSeen:      () => void;
-  markFirstCheckComplete:  () => void;
+  hasCompletedRegistration: boolean;
+  hasCompletedHomeGuidedTour: boolean;
+  markOnboardingSeen:          () => void;
+  markFirstCheckComplete:      () => void;
+  markRegistrationCompleted:   () => void;
+  markHomeGuidedTourComplete:  () => void;
 }
 
 export const useOnboardingStore = create<OnboardingState>()(
@@ -22,8 +25,12 @@ export const useOnboardingStore = create<OnboardingState>()(
     (set) => ({
       hasSeenOnboarding:      false,
       hasCompletedFirstCheck: false,
-      markOnboardingSeen:     () => set({ hasSeenOnboarding: true }),
-      markFirstCheckComplete: () => set({ hasCompletedFirstCheck: true }),
+      hasCompletedRegistration: false,
+      hasCompletedHomeGuidedTour: false,
+      markOnboardingSeen:         () => set({ hasSeenOnboarding: true }),
+      markFirstCheckComplete:     () => set({ hasCompletedFirstCheck: true }),
+      markRegistrationCompleted:  () => set({ hasCompletedRegistration: true }),
+      markHomeGuidedTourComplete: () => set({ hasCompletedHomeGuidedTour: true }),
     }),
     {
       name: '@above_onboarding',

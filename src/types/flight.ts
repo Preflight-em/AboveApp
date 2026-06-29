@@ -93,6 +93,13 @@ export interface FlightCheckResult {
   radius: number;
 }
 
+export interface LastCheckedLocation {
+  center: Coordinate;
+  radius: number;
+  locationName: string | null;
+  analyzedAt: string;
+}
+
 export interface FlightRecord {
   id: string;
   name: string | null;

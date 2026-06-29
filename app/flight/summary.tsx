@@ -13,6 +13,7 @@ import {
 import { router } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import colors from '@/constants/colors';
+import FlightAreaMap from '@/components/map/FlightAreaMap';
 import { ErrorScreen } from '@/components/ui/ErrorScreen';
 import { ZoneBadge, type ZoneType } from '@/components/ui/ZoneBadge';
 import {
@@ -176,6 +177,7 @@ export default function SummaryScreen() {
 
   const [explanation, setExplanation] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('saving');
+  const [saveErrorMessage, setSaveErrorMessage] = useState<string | null>(null);
   const [savedRecord, setSavedRecord] = useState<FlightRecord | null>(null);
   const [confirmationStatus, setConfirmationStatus] = useState<ConfirmationStatus>('idle');
   const [confirmationError, setConfirmationError] = useState<string | null>(null);
@@ -220,6 +222,7 @@ export default function SummaryScreen() {
 
     saveKeyRef.current = saveKey;
     setSaveStatus('saving');
+    setSaveErrorMessage(null);
 
     const result = await saveFlightOnce(saveKey, () => createFlightCheck({
       userId: user.id,
@@ -258,12 +261,14 @@ export default function SummaryScreen() {
 
     if (result.status === 'failed') {
       console.warn('[History] Auto-save failed:', result.error);
+      setSaveErrorMessage(null);
       setSaveStatus('failed');
       return;
     }
 
     setSavedRecord(result.value);
     setSaveStatus('persisted');
+    setSaveErrorMessage(null);
     setConfirmationError(null);
     setConfirmationStatus(result.value.flightConfirmed ? 'confirmed' : 'idle');
   }, [checkType, data, selectedDate, selectedHour, user]);
@@ -413,6 +418,22 @@ export default function SummaryScreen() {
         <Text style={styles.locationMeta} numberOfLines={2}>{locationDisplay.metadata}</Text>
       </View>
 
+      <View style={styles.mapPreview} pointerEvents="none">
+        <FlightAreaMap
+          style={{ flex: 1 }}
+          initialRegion={{
+            latitude: data.center.latitude,
+            longitude: data.center.longitude,
+            latitudeDelta: 0.02,
+            longitudeDelta: 0.02,
+          }}
+          center={data.center}
+          radius={data.radius}
+          scrollEnabled={false}
+          zoomEnabled={false}
+        />
+      </View>
+
       <View
         style={[
           styles.decisionHero,
@@ -513,7 +534,9 @@ export default function SummaryScreen() {
           <View style={styles.saveErrorBox} accessibilityLiveRegion="assertive">
             <View style={styles.persistenceMessage}>
               <Feather name="alert-circle" size={17} color={colors.unsafe} />
-              <Text style={styles.saveErrorText}>לא הצלחנו לשמור את תוצאות הבדיקה.</Text>
+              <Text style={styles.saveErrorText}>
+                {saveErrorMessage ?? 'לא הצלחנו לשמור את תוצאות הבדיקה.'}
+              </Text>
             </View>
             <TouchableOpacity
               style={styles.retrySaveButton}
@@ -670,6 +693,15 @@ const styles = StyleSheet.create({
     color: colors.graphiteMid,
     textAlign: 'right',
     marginTop: 8,
+  },
+  mapPreview: {
+    height: 180,
+    marginHorizontal: 16,
+    marginBottom: 12,
+    borderRadius: 16,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: colors.border,
   },
   decisionHero: {
     marginHorizontal: 16,

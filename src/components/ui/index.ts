@@ -1,6 +1,7 @@
 export { EmptyState } from './EmptyState';
 export { ErrorScreen } from './ErrorScreen';
 export { LoadingScreen } from './LoadingScreen';
+export { SplashView } from './SplashView';
 export { ZoneBadge } from './ZoneBadge';
 export type { ZoneType } from './ZoneBadge';
 export { LiveIndicator } from './LiveIndicator';
