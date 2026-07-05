@@ -32,6 +32,46 @@ export function getStartupDestination(input: StartupRouteInput): StartupDestinat
   return 'home';
 }
 
+// Routes the startup guard steers between. Compared against `usePathname()`,
+// which strips query params — so `/drone/new?id=…` and `/drone/new?source=setup`
+// both arrive here as `ADD_DRONE_ROUTE`.
+export const ONBOARDING_SETUP_ROUTE = '/onboarding/setup';
+export const ADD_DRONE_ROUTE = '/drone/new';
+export const HOME_ROUTE = '/(tabs)';
+
+export interface StartupRedirectInput {
+  destination: StartupDestination;
+  /** Current route, without query params (as returned by `usePathname()`). */
+  pathname: string;
+}
+
+/**
+ * Decides the single forced redirect the startup guard should perform for the
+ * current route, or `null` when the user may stay where they are.
+ *
+ * This guard only steers the onboarding/startup flow. Once the user is fully
+ * set up (`destination === 'home'`) it NEVER pulls them off an intentional
+ * route such as Add/Edit Drone (`/drone/new`); it only rescues them from the
+ * onboarding setup screen if they somehow land back on it. The protective
+ * redirects (missing registration, no drone yet) keep running so the multi-step
+ * onboarding chain still advances, but they never fire once setup is complete.
+ */
+export function resolveStartupRedirect(input: StartupRedirectInput): string | null {
+  const { destination, pathname } = input;
+
+  if (destination === 'registration') {
+    return pathname === ONBOARDING_SETUP_ROUTE ? null : ONBOARDING_SETUP_ROUTE;
+  }
+
+  if (destination === 'drone-setup') {
+    return pathname === ADD_DRONE_ROUTE ? null : `${ADD_DRONE_ROUTE}?source=setup`;
+  }
+
+  // destination === 'home': only rescue users stranded on the setup screen.
+  // Intentional navigation (drone screens, profile, flight, history) is allowed.
+  return pathname === ONBOARDING_SETUP_ROUTE ? HOME_ROUTE : null;
+}
+
 export function shouldStartHomeGuidedTour(input: {
   destination: StartupDestination;
   hasCompletedHomeGuidedTour: boolean;

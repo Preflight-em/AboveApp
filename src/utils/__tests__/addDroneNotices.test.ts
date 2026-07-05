@@ -24,7 +24,7 @@ describe('getAddDroneSaveNotices', () => {
     expect(getAddDroneSaveNotices({
       licenseType: 'מטיסן',
       droneDraft: {
-        weightGrams: 900,
+        weightGrams: 251,
         registrationNumber: '',
       },
     })).toEqual([
@@ -35,6 +35,33 @@ describe('getAddDroneSaveNotices', () => {
         acknowledgeLabel: 'הבנתי',
       },
     ]);
+  });
+
+  test('treats a whitespace-only tail number as missing for a heavy drone', () => {
+    expect(getAddDroneSaveNotices({
+      licenseType: 'מטיסן',
+      droneDraft: {
+        weightGrams: 1000,
+        registrationNumber: '   ',
+      },
+    })).toEqual([
+      {
+        kind: 'missing-aircraft-registration',
+        title: AIRCRAFT_REGISTRATION_REQUIRED_TITLE,
+        message: AIRCRAFT_REGISTRATION_NOTICE_MESSAGE,
+        acknowledgeLabel: 'הבנתי',
+      },
+    ]);
+  });
+
+  test('does not show a registration notice at the 250g threshold', () => {
+    expect(getAddDroneSaveNotices({
+      licenseType: 'מטיסן',
+      droneDraft: {
+        weightGrams: 250,
+        registrationNumber: '',
+      },
+    })).toEqual([]);
   });
 
   test('does not show the missing-registration notice for a heavy drone with a tail number', () => {

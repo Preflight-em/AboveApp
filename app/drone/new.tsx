@@ -24,7 +24,6 @@
  */
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Alert,
   FlatList,
   KeyboardAvoidingView,
   Modal,
@@ -44,56 +43,24 @@ import { type } from '@/constants/typography';
 import { useDroneStore } from '@/stores/droneStore';
 import { useUserStore } from '@/stores/userStore';
 import { searchDroneSpecs, type DroneSpec } from '@/services/droneSpecs';
-import { getAddDroneSaveNotices, type AddDroneNotice } from '@/utils/addDroneNotices';
+import { type AddDroneNotice } from '@/utils/addDroneNotices';
 import { requiresAircraftRegistration } from '@/utils/aircraftRegistration';
+import {
+  parseAddDroneWeightGrams,
+  submitAddDroneForm,
+  type AddDroneFormData,
+  type AddDroneFormErrors,
+  type AddDroneFormFieldKey,
+} from '@/utils/addDroneSubmit';
 
 const TOP_PAD = Platform.OS === 'ios' ? 54 : 28;
 
-type FieldKey = 'name' | 'makeModel' | 'weightGrams';
-
-type FormData = Record<FieldKey, string> & { registrationNumber: string };
-type Errors = Partial<Record<FieldKey, string>>;
-
-const EMPTY_FORM: FormData = {
+const EMPTY_FORM: AddDroneFormData = {
   name: '',
   makeModel: '',
   weightGrams: '',
   registrationNumber: '',
 };
-
-/** Parses a positive number from free text; returns null when invalid. */
-function parsePositive(raw: string): number | null {
-  const n = Number(raw.trim());
-  return Number.isFinite(n) && n > 0 ? n : null;
-}
-
-/** Splits a "DJI Mini 4 Pro" string into manufacturer + model (first token = maker). */
-function splitMakeModel(s: string): { manufacturer: string; model: string } {
-  const t = s.trim();
-  const sp = t.indexOf(' ');
-  if (sp < 0) return { manufacturer: t, model: '' };
-  return { manufacturer: t.slice(0, sp), model: t.slice(sp + 1).trim() };
-}
-
-function showNoticeSequence(notices: AddDroneNotice[], onComplete: () => void) {
-  const [notice, ...remaining] = notices;
-  if (!notice) {
-    onComplete();
-    return;
-  }
-
-  Alert.alert(
-    notice.title,
-    notice.message,
-    [
-      {
-        text: notice.acknowledgeLabel,
-        onPress: () => showNoticeSequence(remaining, onComplete),
-      },
-    ],
-    { cancelable: false },
-  );
-}
 
 export default function AddDroneScreen() {
   const addDrone = useDroneStore((s) => s.addDrone);
@@ -107,10 +74,13 @@ export default function AddDroneScreen() {
   );
   const isEditing = editingDrone != null;
 
-  const [form, setForm] = useState<FormData>(EMPTY_FORM);
-  const [errors, setErrors] = useState<Errors>({});
+  const [form, setForm] = useState<AddDroneFormData>(EMPTY_FORM);
+  const [errors, setErrors] = useState<AddDroneFormErrors>({});
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [pendingNotices, setPendingNotices] = useState<AddDroneNotice[]>([]);
+  const [activeNoticeIndex, setActiveNoticeIndex] = useState(0);
   const noticeFlowActiveRef = useRef(false);
+  const pendingNoticeCompleteRef = useRef<(() => void) | null>(null);
 
   // Pre-fill once when entering edit mode.
   useEffect(() => {
@@ -124,7 +94,7 @@ export default function AddDroneScreen() {
   }, [editingDrone?.id]);
 
   // Update one field and clear only that field's error.
-  const setField = (key: FieldKey, value: string) => {
+  const setField = (key: AddDroneFormFieldKey, value: string) => {
     setForm((prev) => ({ ...prev, [key]: value }));
     setErrors((prev) => (prev[key] ? { ...prev, [key]: undefined } : prev));
   };
@@ -141,62 +111,54 @@ export default function AddDroneScreen() {
   };
 
   const handleSave = () => {
-    const next: Errors = {};
+    if (noticeFlowActiveRef.current) return;
 
-    if (!form.name.trim())      next.name = 'יש להזין שם לרחפן';
-    if (!form.makeModel.trim()) next.makeModel = 'יש לבחור יצרן ודגם';
+    const result = submitAddDroneForm({
+      form,
+      isEditing,
+      licenseType,
+      saveDrone: (fields) => {
+        if (isEditing) updateDrone(editingDrone!.id, fields);
+        else addDrone(fields);
 
-    const weight = parsePositive(form.weightGrams);
-    if (!form.weightGrams.trim()) next.weightGrams = 'יש להזין משקל';
-    else if (weight === null)     next.weightGrams = 'המשקל חייב להיות מספר חיובי';
+        noticeFlowActiveRef.current = false;
 
-    if (Object.values(next).some(Boolean)) {
-      setErrors(next);
+        if (source === 'setup') router.replace('/(tabs)');
+        else router.back();
+      },
+      showNotices: (notices, onComplete) => {
+        noticeFlowActiveRef.current = true;
+        pendingNoticeCompleteRef.current = onComplete;
+        setActiveNoticeIndex(0);
+        setPendingNotices(notices);
+      },
+    });
+
+    if (result.status === 'invalid') {
+      setErrors(result.errors);
       return;
     }
-
-    const { manufacturer, model } = splitMakeModel(form.makeModel);
-    const fields = {
-      name: form.name.trim(),
-      manufacturer,
-      model,
-      weightGrams: weight!,
-      registrationNumber: form.registrationNumber.trim() || null,
-    };
-
-    const completeSave = () => {
-      if (isEditing) updateDrone(editingDrone!.id, fields);
-      else addDrone(fields);
-
-      noticeFlowActiveRef.current = false;
-
-      if (source === 'setup') router.replace('/(tabs)');
-      else router.back();
-    };
-
-    if (!isEditing) {
-      if (noticeFlowActiveRef.current) return;
-
-      const notices = getAddDroneSaveNotices({
-        droneDraft: fields,
-        licenseType,
-      });
-
-      if (notices.length > 0) {
-        noticeFlowActiveRef.current = true;
-        showNoticeSequence(notices, completeSave);
-        return;
-      }
-    }
-
-    completeSave();
   };
 
   // Live weight (auto-filled or typed) → drive the >250g registration nudge.
-  const liveWeight = parsePositive(form.weightGrams);
+  const liveWeight = parseAddDroneWeightGrams(form.weightGrams);
   const registrationRequired = requiresAircraftRegistration(
     liveWeight === null ? null : { weightGrams: liveWeight },
   );
+  const activeNotice = pendingNotices[activeNoticeIndex] ?? null;
+
+  const handleNoticeAcknowledge = () => {
+    if (activeNoticeIndex < pendingNotices.length - 1) {
+      setActiveNoticeIndex((prev) => prev + 1);
+      return;
+    }
+
+    const complete = pendingNoticeCompleteRef.current;
+    pendingNoticeCompleteRef.current = null;
+    setPendingNotices([]);
+    setActiveNoticeIndex(0);
+    complete?.();
+  };
 
   return (
     <KeyboardAvoidingView
@@ -228,6 +190,7 @@ export default function AddDroneScreen() {
           <View style={styles.fieldSpacing}>
             <Text style={styles.fieldLabel}>שם הרחפן</Text>
             <TextInput
+              testID="add-drone-name-input"
               style={[styles.fieldInput, errors.name ? styles.fieldInputError : null]}
               value={form.name}
               onChangeText={(t) => setField('name', t)}
@@ -243,6 +206,7 @@ export default function AddDroneScreen() {
           <View style={styles.fieldSpacing}>
             <Text style={styles.fieldLabel}>יצרן ודגם</Text>
             <TouchableOpacity
+              testID="add-drone-model-select"
               style={[styles.selectField, errors.makeModel ? styles.fieldInputError : null]}
               onPress={() => setPickerOpen(true)}
               activeOpacity={0.7}
@@ -262,6 +226,7 @@ export default function AddDroneScreen() {
           <View style={styles.fieldSpacing}>
             <Text style={styles.fieldLabel}>משקל (גרם)</Text>
             <TextInput
+              testID="add-drone-weight-input"
               style={[styles.fieldInput, errors.weightGrams ? styles.fieldInputError : null]}
               value={form.weightGrams}
               onChangeText={(t) => setField('weightGrams', t.replace(/[^0-9.]/g, ''))}
@@ -282,6 +247,7 @@ export default function AddDroneScreen() {
               </View>
             </View>
             <TextInput
+              testID="add-drone-registration-input"
               style={styles.fieldInput}
               value={form.registrationNumber}
               onChangeText={(t) => setForm((prev) => ({ ...prev, registrationNumber: t }))}
@@ -300,7 +266,12 @@ export default function AddDroneScreen() {
 
       {/* ── Save bar ───────────────────────────────────────────────────────── */}
       <View style={styles.saveBar}>
-        <TouchableOpacity style={styles.saveBtn} onPress={handleSave} activeOpacity={0.85}>
+        <TouchableOpacity
+          testID="add-drone-save-button"
+          style={styles.saveBtn}
+          onPress={handleSave}
+          activeOpacity={0.85}
+        >
           <Feather name="check" size={20} color="#fff" />
           <Text style={styles.saveBtnText}>{isEditing ? 'שמירת שינויים' : 'שמירת רחפן'}</Text>
         </TouchableOpacity>
@@ -311,7 +282,47 @@ export default function AddDroneScreen() {
         onClose={() => setPickerOpen(false)}
         onSelect={handleSelectSpec}
       />
+
+      <AddDroneNoticeModal
+        notice={activeNotice}
+        onAcknowledge={handleNoticeAcknowledge}
+      />
     </KeyboardAvoidingView>
+  );
+}
+
+export function AddDroneNoticeModal({
+  notice,
+  onAcknowledge,
+}: {
+  notice: AddDroneNotice | null;
+  onAcknowledge: () => void;
+}) {
+  return (
+    <Modal
+      visible={notice !== null}
+      transparent
+      animationType="fade"
+      onRequestClose={() => {}}
+    >
+      <View style={styles.noticeBackdrop}>
+        <View style={styles.noticeDialog} testID="add-drone-notice-dialog">
+          <View style={styles.noticeIcon}>
+            <Feather name="alert-triangle" size={22} color={colors.caution} />
+          </View>
+          <Text style={styles.noticeTitle}>{notice?.title}</Text>
+          <Text style={styles.noticeMessage}>{notice?.message}</Text>
+          <TouchableOpacity
+            style={styles.noticeButton}
+            onPress={onAcknowledge}
+            activeOpacity={0.85}
+            testID="add-drone-notice-acknowledge"
+          >
+            <Text style={styles.noticeButtonText}>{notice?.acknowledgeLabel}</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </Modal>
   );
 }
 
@@ -376,6 +387,7 @@ function ModelPicker({
         </View>
 
         <FlatList
+          testID="add-drone-model-results"
           data={results}
           keyExtractor={(item) => item.modelName}
           keyboardShouldPersistTaps="handled"
@@ -386,6 +398,7 @@ function ModelPicker({
           }
           renderItem={({ item }) => (
             <TouchableOpacity
+              testID="add-drone-model-option"
               style={styles.pickerRow}
               onPress={() => onSelect(item)}
               activeOpacity={0.7}
@@ -437,6 +450,15 @@ const styles = StyleSheet.create({
   saveBar:     { paddingHorizontal: 20, paddingTop: 12, paddingBottom: Platform.OS === 'ios' ? 34 : 20, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border },
   saveBtn:     { minHeight: 56, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: colors.navy, borderRadius: 16, shadowColor: colors.navy, shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.22, shadowRadius: 10, elevation: 4 },
   saveBtnText: { ...type.headline, color: '#fff', fontSize: 16 },
+
+  // Notice modal
+  noticeBackdrop: { flex: 1, backgroundColor: colors.overlay, justifyContent: 'center', paddingHorizontal: 24 },
+  noticeDialog: { backgroundColor: colors.surface, borderRadius: 16, padding: 20, borderWidth: 1, borderColor: colors.border, alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.18, shadowRadius: 16, elevation: 8 },
+  noticeIcon: { width: 44, height: 44, borderRadius: 22, backgroundColor: colors.cautionLight, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
+  noticeTitle: { ...type.headline, color: colors.graphite, textAlign: 'center', marginBottom: 8 },
+  noticeMessage: { ...type.callout, color: colors.graphiteMid, textAlign: 'center', lineHeight: 22, marginBottom: 18 },
+  noticeButton: { minHeight: 48, alignSelf: 'stretch', borderRadius: 14, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+  noticeButtonText: { ...type.headline, color: '#fff', fontSize: 15 },
 
   // Model picker
   pickerBackdrop: { flex: 1, backgroundColor: colors.overlay },

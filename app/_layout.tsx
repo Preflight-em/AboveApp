@@ -21,6 +21,7 @@ import { useOnboardingStore } from '@/stores/onboardingStore';
 import {
   getStartupDestination,
   hasCompatibleRegistrationProfile,
+  resolveStartupRedirect,
 } from '@/utils/startupRouting';
 import { SplashView } from '@/components/ui/SplashView';
 
@@ -80,22 +81,8 @@ function StartupRouteGuard({ ready }: { ready: boolean }) {
       droneCount: dronesCount,
     });
 
-    if (destination === 'registration' && pathname !== '/onboarding/setup') {
-      router.replace('/onboarding/setup');
-      return;
-    }
-
-    if (destination === 'drone-setup' && pathname !== '/drone/new') {
-      router.replace('/drone/new?source=setup');
-      return;
-    }
-
-    if (
-      destination === 'home' &&
-      (pathname === '/onboarding/setup' || pathname === '/drone/new')
-    ) {
-      router.replace('/(tabs)');
-    }
+    const redirect = resolveStartupRedirect({ destination, pathname });
+    if (redirect) router.replace(redirect);
   }, [dronesCount, hasCompletedRegistration, pathname, ready, user]);
 
   return null;
